@@ -1,0 +1,107 @@
+# ==============================================================================
+# SENTINELX - Comprehensive .gitignore
+# ==============================================================================
+
+# Environment & Secrets (NEVER commit real secrets)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.pfx
+*.p12
+*.jks
+credentials*.json
+secrets/
+
+# Infrastructure State & Local Caches
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.cache/
+
+# Java / Maven
+target/
+**/target/
+*.jar
+*.war
+*.ear
+*.class
+*.exec
+hs_err_pid*
+replay_pid*
+.mvn/timing.properties
+!**/src/**/.gitkeep
+
+# Python / uv / Testing
+.venv/
+**/.venv/
+venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+**/.ruff_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Node.js / Frontend
+frontend/node_modules/
+node_modules/
+frontend/dist/
+frontend/.vite/
+frontend/coverage/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.eslintcache
+
+# QA & Security Generated Reports / Artifacts (keep .gitkeep & README.md)
+reports/qa/*
+!reports/qa/.gitkeep
+!reports/qa/README.md
+reports/security/*
+!reports/security/.gitkeep
+!reports/security/README.md
+test-output/
+allure-results/
+allure-report/
+playwright-report/
+blob-report/
+screenshots/
+*.sarif
+*.pcap
+
+# Databases & Local Runtime Data
+database/backups/*.sql
+database/backups/*.gz
+database/backups/*.dump
+*.db
+*.sqlite3
+*.log
+logs/
+
+# IDEs & OS
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.classpath
+.project
+.settings/
+.DS_Store
+Thumbs.db
+desktop.ini
+

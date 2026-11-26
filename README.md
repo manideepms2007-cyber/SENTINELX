@@ -1,0 +1,104 @@
+# SENTINELX
+### Autonomous AI-Powered Cybersecurity, Vulnerability Intelligence & QA Automation Ecosystem
+
+SentinelX is an integrated cybersecurity, vulnerability intelligence, digital forensics, and QA automation platform engineered with a modular monolith control plane (Java 21 / Spring Boot), specialized Python intelligence & security workers (FastAPI, Scikit-learn, XGBoost, PyTorch), a multi-module Java QA automation suite (Selenium, Playwright, REST Assured, TestNG/JUnit), and a React + Tailwind CSS + D3.js + Chart.js SOC/QA operations dashboard.
+
+> [!IMPORTANT]
+> **Authorized Security Testing Only:** All automated scans and QA probes within SentinelX strictly enforce target allowlists and explicit authorization records. Never point SentinelX against systems you do not own or hold written permission to test. See [SECURITY.md](SECURITY.md).
+
+---
+
+## Architecture Overview
+
+SentinelX launches as a **modular monolith** backed by a specialized **Python FastAPI execution & intelligence plane** to keep resource usage efficient (~16 GB RAM dev laptops) while maintaining strict domain boundaries for future service extraction:
+
+```text
+[ React + Tailwind + D3.js / Chart.js Dashboard ]
+                       │ REST / SSE
+                       ▼
+[ Java 21 Spring Boot Control Plane (backend/) ]  ──► PostgreSQL | Redis | Neo4j
+          │                           ▲
+    Job Dispatch (Kafka in Ph 10)     │ Structured Telemetry & Reports
+          ▼                           │
+[ Python 3.12 FastAPI Worker Plane ]  │    [ Java QA Automation Engine (qa-engine/) ]
+  ├── security-engine/ (ZAP, Semgrep, Trivy, Nmap) ──► MongoDB (Raw Evidence)
+  ├── ai-engine/       (Classification, Risk Scoring, Evaluation)
+  └── forensics-engine/(SHA-256 Chain-of-Custody)
+```
+
+---
+
+## Repository Structure
+
+| Directory | Responsibility | Primary Stack |
+|---|---|---|
+| `backend/` | Control plane modular monolith (`api-gateway`, `authentication`, `orchestration`) | Java 21, Spring Boot 3.5, Maven |
+| `qa-engine/` | Reusable UI, API, and Regression QA framework (`ui-testing`, `api-testing`, `regression-testing`) | Java 21, Selenium, Playwright, REST Assured, TestNG/JUnit |
+| `security-engine/` | Authorized vulnerability, API security, and network assessment adapters + FastAPI worker | Python 3.12, FastAPI, Pydantic, ZAP/Trivy/Semgrep/Nmap |
+| `ai-engine/` | Vulnerability classification, risk prediction, and baseline-benchmarked model evaluation | Python 3.12, Scikit-learn, XGBoost, PyTorch |
+| `forensics-engine/` | SHA-256 evidence hashing, metadata capture, and chain-of-custody verification | Python 3.12 |
+| `frontend/` | Operational SOC & QA web dashboard | React 19, TypeScript, Vite, Tailwind CSS, D3.js, Chart.js |
+| `database/` | Migrations, schemas, indexes, and backup playbooks (PostgreSQL, MongoDB, Neo4j, Redis) | SQL, Cypher, JS, YAML |
+| `monitoring/` | Metrics scrape targets and observability dashboards | Prometheus, Grafana |
+| `infrastructure/` | Containerfiles, Kubernetes manifests, Terraform IaC, Jenkins/GitHub CI/CD | Docker, K8s, Terraform, YAML |
+| `test-data/` | Target allowlists, test fixtures, and documented ML datasets | JSON, YAML, CSV |
+| `documentation/` | SRS, architecture diagrams, ADRs, test plans, phase reports | Markdown |
+| `reports/` | Generated QA and security output artifacts (gitignored) | JSON, CSV, PDF |
+| `scripts/` | Environment validation and profile-based Compose lifecycle scripts | PowerShell |
+
+---
+
+## Quick Start (Current Phase: Phase 1 — Project Initialization)
+
+### Prerequisites
+- **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
+- **Build Tools:** Apache Maven 3.9+, Python 3.12 + `uv`, Node.js 24+ / `npm`
+- **Containers:** Docker Desktop with Docker Compose v2+
+
+### Verify Environment
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\check-env.ps1
+```
+
+### Run Services Locally (Phase 1 Baseline)
+1. **Backend Control Plane (`http://localhost:8080`):**
+   ```powershell
+   mvn -f backend/pom.xml spring-boot:run
+   ```
+   - Health: `http://localhost:8080/actuator/health`
+   - System Status: `http://localhost:8080/api/v1/system/status`
+   - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
+
+2. **Python Worker Service (`http://localhost:8000`):**
+   ```powershell
+   uv sync --python 3.12
+   uv run uvicorn sentinelx_security.app:app --host 127.0.0.1 --port 8000
+   ```
+   - Health: `http://localhost:8000/health`
+   - Engine Inventory: `http://localhost:8000/api/v1/engines`
+
+3. **Frontend Dashboard (`http://localhost:5173`):**
+   *(Use `npm.cmd` in Windows PowerShell when `.ps1` script execution is restricted.)*
+   ```powershell
+   npm.cmd --prefix frontend install
+   npm.cmd --prefix frontend run dev
+   ```
+
+4. **Run All Phase 1 Automated Tests, Linters & Static Checks:**
+   ```powershell
+   mvn -f backend/pom.xml test checkstyle:check
+   mvn -f qa-engine/pom.xml test checkstyle:check
+   uv run pytest
+   uv run ruff check .
+   npm.cmd --prefix frontend test
+   npm.cmd --prefix frontend run lint
+   npm.cmd --prefix frontend run build
+   ```
+
+---
+
+## Security Policy & License
+- **Security Policy:** See [SECURITY.md](SECURITY.md) — strict target allowlisting is mandatory.
+- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md).
+- **License:** Licensed under the **MIT License** — see [LICENSE](LICENSE).
+

@@ -1,0 +1,33 @@
+server:
+  port: ${BACKEND_PORT:8080}
+
+spring:
+  application:
+    name: sentinelx-backend
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui/index.html
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [corr=%X{correlationId:-none}] %logger{36} - %msg%n"
+
+sentinelx:
+  platform:
+    version: 0.1.0-SNAPSHOT
+    architecture: modular-monolith
+    current-phase: PHASE_1_INITIALIZATION
+  security:
+    strict-allowlist: ${SENTINELX_AUTHORIZED_SCOPE_STRICT:true}
+    cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+

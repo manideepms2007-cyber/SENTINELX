@@ -1,0 +1,14 @@
+routes:
+  - id: control-plane-system
+    pathPrefix: /api/v1/system/**
+    targetModule: orchestration
+    authRequired: false
+  - id: auth-endpoints
+    pathPrefix: /api/v1/auth/**
+    targetModule: authentication
+    targetPhase: 3
+  - id: security-worker-proxy
+    pathPrefix: /api/v1/scans/**
+    targetModule: security-engine
+    targetPhase: 5
+

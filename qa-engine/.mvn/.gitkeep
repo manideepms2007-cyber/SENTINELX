@@ -1,0 +1,1 @@
+# Marker directory so ${maven.multiModuleProjectDirectory} resolves cleanly to qa-engine/

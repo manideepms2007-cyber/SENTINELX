@@ -1,0 +1,214 @@
+# ==============================================================================
+# SENTINELX - Profile-Gated Local Infrastructure Stack
+# Optimized for 16 GB RAM Windows 11 development: start only needed profiles.
+# Examples:
+#   docker compose --profile core up -d
+#   docker compose --profile core --profile lab up -d
+# ==============================================================================
+
+name: sentinelx
+
+networks:
+  sentinelx-net:
+    driver: bridge
+
+volumes:
+  sentinelx_pg_data:
+  sentinelx_redis_data:
+  sentinelx_mongo_data:
+  sentinelx_neo4j_data:
+  sentinelx_kafka_data:
+  sentinelx_prometheus_data:
+  sentinelx_grafana_data:
+
+services:
+  # ----------------------------------------------------------------------------
+  # Profile: core (Transactional System of Record + Cache/Job State)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: sentinelx-postgres
+    profiles: ["core"]
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-sentinelx}
+      POSTGRES_USER: ${POSTGRES_USER:-sentinelx_app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinelx_dev_pass}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - sentinelx_pg_data:/var/lib/postgresql/data
+    networks:
+      - sentinelx-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sentinelx_app} -d ${POSTGRES_DB:-sentinelx}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: sentinelx-redis
+    profiles: ["core"]
+    restart: unless-stopped
+    mem_limit: 128m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - sentinelx_redis_data:/data
+    networks:
+      - sentinelx-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # Profile: docs (Raw Scanner Evidence & Audit Documents)
+  # ----------------------------------------------------------------------------
+  mongodb:
+    image: mongo:7
+    container_name: sentinelx-mongodb
+    profiles: ["docs"]
+    restart: unless-stopped
+    mem_limit: 384m
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-sentinelx_mongo}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-sentinelx_mongo_pass}
+      MONGO_INITDB_DATABASE: ${MONGO_DB:-sentinelx_evidence}
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      - sentinelx_mongo_data:/data/db
+    networks:
+      - sentinelx-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ----------------------------------------------------------------------------
+  # Profile: graph (Asset, Dependency & Attack Path Knowledge Graph)
+  # ----------------------------------------------------------------------------
+  neo4j:
+    image: neo4j:5-community
+    container_name: sentinelx-neo4j
+    profiles: ["graph"]
+    restart: unless-stopped
+    mem_limit: 640m
+    environment:
+      NEO4J_AUTH: "${NEO4J_USER:-neo4j}/${NEO4J_PASSWORD:-sentinelx_neo4j_pass}"
+      NEO4J_server_memory_heap_initial__size: "128m"
+      NEO4J_server_memory_heap_max__size: "256m"
+      NEO4J_server_memory_pagecache_size: "128m"
+    ports:
+      - "${NEO4J_HTTP_PORT:-7474}:7474"
+      - "${NEO4J_BOLT_PORT:-7687}:7687"
+    volumes:
+      - sentinelx_neo4j_data:/data
+    networks:
+      - sentinelx-net
+
+  # ----------------------------------------------------------------------------
+  # Profile: events (Apache Kafka Single-Node KRaft - Phase 10)
+  # ----------------------------------------------------------------------------
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: sentinelx-kafka
+    profiles: ["events"]
+    restart: unless-stopped
+    mem_limit: 512m
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:${KAFKA_PORT:-9092}
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xms192m -Xmx320m"
+    ports:
+      - "${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - sentinelx_kafka_data:/tmp/kraft-combined-logs
+    networks:
+      - sentinelx-net
+
+  # ----------------------------------------------------------------------------
+  # Profile: lab (Authorized Vulnerable Target + Headless OWASP ZAP)
+  # ----------------------------------------------------------------------------
+  juice-shop:
+    image: bkimminich/juice-shop:latest
+    container_name: sentinelx-juice-shop
+    profiles: ["lab"]
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "${JUICE_SHOP_PORT:-3001}:3000"
+    networks:
+      - sentinelx-net
+
+  owasp-zap:
+    image: ghcr.io/zaproxy/zaproxy:stable
+    container_name: sentinelx-zap
+    profiles: ["lab"]
+    restart: unless-stopped
+    mem_limit: 768m
+    command:
+      - zap.sh
+      - -daemon
+      - -host
+      - 0.0.0.0
+      - -port
+      - "8090"
+      - -config
+      - "api.key=${ZAP_API_KEY:-sentinelx-local-zap-key}"
+      - -config
+      - "api.addrs.addr.name=.*"
+      - -config
+      - "api.addrs.addr.regex=true"
+    ports:
+      - "${ZAP_PORT:-8090}:8090"
+    networks:
+      - sentinelx-net
+
+  # ----------------------------------------------------------------------------
+  # Profile: monitoring (Prometheus & Grafana)
+  # ----------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: sentinelx-prometheus
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    mem_limit: 256m
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - sentinelx_prometheus_data:/prometheus
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    networks:
+      - sentinelx-net
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: sentinelx-grafana
+    profiles: ["monitoring"]
+    restart: unless-stopped
+    mem_limit: 256m
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-sentinelx_grafana_pass}
+    volumes:
+      - sentinelx_grafana_data:/var/lib/grafana
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    networks:
+      - sentinelx-net
+

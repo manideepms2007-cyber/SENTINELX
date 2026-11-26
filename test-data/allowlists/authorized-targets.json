@@ -1,0 +1,25 @@
+{
+  "policy": "STRICT_AUTHORIZED_ONLY",
+  "description": "Default local lab target allowlist for SentinelX QA and Security engines.",
+  "allowed_hosts": [
+    "localhost",
+    "127.0.0.1",
+    "juice-shop",
+    "sentinelx-backend"
+  ],
+  "authorized_environments": [
+    {
+      "name": "OWASP Juice Shop Local Lab",
+      "base_url": "http://localhost:3001",
+      "owner": "Local Developer Lab",
+      "authorization_type": "DELIBERATELY_VULNERABLE_LOCAL_TARGET"
+    },
+    {
+      "name": "SentinelX Local Control Plane",
+      "base_url": "http://localhost:8080",
+      "owner": "Local Developer Lab",
+      "authorization_type": "SELF_OWNED_DEVELOPMENT_SERVICE"
+    }
+  ]
+}
+

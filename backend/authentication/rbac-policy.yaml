@@ -1,0 +1,10 @@
+roles:
+  ADMINISTRATOR:
+    permissions: ["*"]
+  SECURITY_ANALYST:
+    permissions: ["scans:execute", "vulnerabilities:read", "vulnerabilities:triage", "ai:review", "reports:export"]
+  QA_ENGINEER:
+    permissions: ["qa:execute", "qa:read", "bugs:write", "reports:export"]
+  VIEWER:
+    permissions: ["dashboard:read", "reports:read"]
+

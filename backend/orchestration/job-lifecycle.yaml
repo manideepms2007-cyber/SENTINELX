@@ -1,0 +1,8 @@
+jobStates:
+  - QUEUED
+  - SCOPE_VALIDATED
+  - RUNNING
+  - COMPLETED
+  - FAILED
+  - BLOCKED_BY_POLICY
+
