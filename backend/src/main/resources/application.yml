@@ -75,7 +75,16 @@ sentinelx:
   platform:
     version: 0.1.0-SNAPSHOT
     architecture: modular-monolith
-    current-phase: PHASE_2_DATABASE_ARCHITECTURE
+    current-phase: PHASE_3_AUTH_AND_TARGET_SCOPE_SECURITY
+  auth:
+    jwt:
+      issuer: ${JWT_ISSUER:sentinelx-control-plane}
+      secret: ${JWT_SECRET:sentinelx-local-dev-only-jwt-secret-key-min-32-chars}
+      access-expiration-seconds: ${JWT_ACCESS_EXPIRATION_SECONDS:900}
+      refresh-expiration-seconds: ${JWT_REFRESH_EXPIRATION_SECONDS:604800}
+    lockout:
+      max-failed-attempts: 5
+      duration-minutes: 15
   security:
     strict-allowlist: ${SENTINELX_AUTHORIZED_SCOPE_STRICT:true}
     cors-allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}

@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, Cpu, FlaskConical, Lock, Server } from 'lucide-react';
+import { API_BASE, sentinelApi, type AuthSession } from './api/client';
+import { AuthPanel } from './components/AuthPanel';
+import { GovernanceWorkspace } from './components/GovernanceWorkspace';
 
 interface SystemStatusPayload {
   platform: string;
@@ -9,10 +12,8 @@ interface SystemStatusPayload {
   strictAllowlistEnabled: boolean;
 }
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
-
 const MODULE_CARDS = [
-  { name: 'Control Plane', stack: 'Java 21 / Spring Boot 3.5', phase: 'Phase 1 Active' },
+  { name: 'Control Plane', stack: 'Java 21 / Spring Boot 3.5', phase: 'Phase 3 Active' },
   { name: 'QA Automation Engine', stack: 'Selenium / Playwright / REST Assured', phase: 'Phase 4 Target' },
   { name: 'Security & API Scanner', stack: 'Python 3.12 / ZAP / Semgrep / Trivy / Nmap', phase: 'Phase 5-7 Target' },
   { name: 'AI Intelligence Engine', stack: 'Scikit-learn / XGBoost / PyTorch', phase: 'Phase 8 Target' },
@@ -22,6 +23,7 @@ const MODULE_CARDS = [
 export default function App() {
   const [backendStatus, setBackendStatus] = useState<'checking' | 'online' | 'offline'>('checking');
   const [statusMeta, setStatusMeta] = useState<SystemStatusPayload | null>(null);
+  const [session, setSession] = useState<AuthSession | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -40,6 +42,17 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  async function handleSignOut() {
+    if (session) {
+      try {
+        await sentinelApi.logout(session.accessToken, session.refreshToken);
+      } catch {
+        // Clear local session even if backend token already expired.
+      }
+    }
+    setSession(null);
+  }
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -86,6 +99,12 @@ export default function App() {
           </div>
         </section>
 
+        {session ? (
+          <GovernanceWorkspace session={session} onSignOut={() => void handleSignOut()} />
+        ) : (
+          <AuthPanel onAuthenticated={setSession} />
+        )}
+
         <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {MODULE_CARDS.map((mod) => (
             <article
@@ -121,4 +140,3 @@ export default function App() {
     </div>
   );
 }
-

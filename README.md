@@ -48,7 +48,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 2 — Database Architecture)
+## Quick Start (Current Phase: Phase 3 — Authentication, Authorization & Target Scope Security)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
@@ -64,15 +64,15 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 ```
 *(Note: `dev-up.ps1` auto-creates `.env` from `.env.example` if missing, verifies Docker Desktop, normalizes comma-separated profiles, and `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are occupied.)*
 
-### Run Services Locally (Phase 2 Baseline)
+### Run Services Locally (Phase 3 Baseline)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1` & `V2`.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V3`.)*
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
-   - Health: `http://localhost:8080/actuator/health`
-   - Polyglot Database Health: `http://localhost:8080/api/v1/system/databases/health`
-   - System Status: `http://localhost:8080/api/v1/system/status`
+   - Public Status & Health: `/actuator/health`, `/api/v1/system/status`, `/api/v1/system/databases/health`
+   - Auth Endpoints: `/api/v1/auth/register` *(first account bootstraps `ADMINISTRATOR`; subsequent public signups receive `VIEWER`)*, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/auth/me`
+   - RBAC Governance & Scope APIs (JWT Bearer required): `/api/v1/admin/users/**`, `/api/v1/audit-logs`, `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/authorize|revoke`, `/api/v1/projects/{key}/scope/validate`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://127.0.0.1:8000`):**

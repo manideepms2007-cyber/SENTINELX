@@ -2,20 +2,28 @@ package com.sentinelx.persistence.redis;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
 /**
- * Manages SentinelX Redis caching, temporary scan state, and asynchronous job status hashes.
+ * Manages SentinelX Redis caching, temporary scan state, job status hashes,
+ * JWT revocation entries, and project allowlist caches.
  */
 @Service
 public class RedisStateService {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisStateService.class);
     private static final Duration DEFAULT_CACHE_TTL = Duration.ofMinutes(5);
     private static final Duration DEFAULT_SCAN_TTL = Duration.ofHours(1);
     private static final Duration DEFAULT_JOB_TTL = Duration.ofHours(24);
+    private static final String ALLOWLIST_KEY_PREFIX = "sentinelx:cache:allowlist:";
+    private static final String REVOKED_TOKEN_PREFIX = "sentinelx:jwt:revoked:";
 
     private final StringRedisTemplate redisTemplate;
 
@@ -29,6 +37,65 @@ public class RedisStateService {
 
     public Optional<String> getCachedValue(String key) {
         return Optional.ofNullable(redisTemplate.opsForValue().get(key));
+    }
+
+    public void cacheAllowlist(String projectKey, List<String> allowedTargets) {
+        String joined = String.join("\n", allowedTargets);
+        try {
+            redisTemplate.opsForValue().set(ALLOWLIST_KEY_PREFIX + projectKey, joined, DEFAULT_CACHE_TTL);
+        } catch (RuntimeException ex) {
+            log.debug("Redis allowlist cache write skipped for {}: {}", projectKey, ex.getMessage());
+        }
+    }
+
+    public Optional<List<String>> getCachedAllowlist(String projectKey) {
+        try {
+            String raw = redisTemplate.opsForValue().get(ALLOWLIST_KEY_PREFIX + projectKey);
+            if (raw == null) {
+                return Optional.empty();
+            }
+            if (raw.isBlank()) {
+                return Optional.of(List.of());
+            }
+            return Optional.of(Arrays.stream(raw.split("\\R"))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .toList());
+        } catch (RuntimeException ex) {
+            log.debug("Redis allowlist cache read skipped for {}: {}", projectKey, ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public void evictAllowlist(String projectKey) {
+        try {
+            redisTemplate.delete(ALLOWLIST_KEY_PREFIX + projectKey);
+        } catch (RuntimeException ex) {
+            log.debug("Redis allowlist cache eviction skipped for {}: {}", projectKey, ex.getMessage());
+        }
+    }
+
+    public void revokeAccessToken(String jti, Duration ttl) {
+        if (jti == null || jti.isBlank() || ttl.isNegative() || ttl.isZero()) {
+            return;
+        }
+        try {
+            redisTemplate.opsForValue().set(REVOKED_TOKEN_PREFIX + jti, "REVOKED", ttl);
+        } catch (RuntimeException ex) {
+            log.warn("Redis token revocation unavailable for jti {}: {}", jti, ex.getMessage());
+        }
+    }
+
+    public boolean isAccessTokenRevoked(String jti) {
+        if (jti == null || jti.isBlank()) {
+            return false;
+        }
+        try {
+            return Boolean.TRUE.equals(redisTemplate.hasKey(REVOKED_TOKEN_PREFIX + jti));
+        } catch (RuntimeException ex) {
+            log.debug("Redis revocation check unavailable: {}", ex.getMessage());
+            return false;
+        }
     }
 
     public void setScanState(String scanId, String status, int progressPct, String scanner, String targetHost) {
@@ -65,4 +132,3 @@ public class RedisStateService {
         redisTemplate.delete(key);
     }
 }
-

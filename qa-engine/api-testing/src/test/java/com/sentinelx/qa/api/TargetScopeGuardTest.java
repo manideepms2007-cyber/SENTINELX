@@ -3,6 +3,7 @@ package com.sentinelx.qa.api;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class TargetScopeGuardTest {
@@ -17,14 +18,24 @@ class TargetScopeGuardTest {
     }
 
     @Test
-    void blocksUnauthorizedExternalHosts() {
+    void blocksUnauthorizedExternalHostsAndSubdomainSpoofing() {
         assertThrows(SecurityException.class, () -> guard.assertAuthorized("https://example.com"));
         assertThrows(SecurityException.class, () -> guard.assertAuthorized("http://192.0.2.10/admin"));
+        assertThrows(SecurityException.class, () -> guard.assertAuthorized("http://localhost.attacker.test"));
     }
 
     @Test
-    void rejectsUnsupportedSchemes() {
+    void blocksMetadataIpsEmbeddedCredentialsAndUnsupportedSchemes() {
+        assertThrows(SecurityException.class, () -> guard.assertAuthorized("http://169.254.169.254/latest/meta-data"));
+        assertThrows(SecurityException.class, () -> guard.assertAuthorized("http://user:pass@localhost:3001"));
         assertThrows(IllegalArgumentException.class, () -> guard.assertAuthorized("ftp://localhost:21"));
     }
-}
 
+    @Test
+    void supportsDynamicControlPlaneAllowlistSyncWithoutAllowingMetadataBypass() {
+        TargetScopeGuard synced = TargetScopeGuard.fromAuthorizedTargets(
+                List.of("https://staging-app.internal.local:8443", "http://169.254.169.254"));
+        assertDoesNotThrow(() -> synced.assertAuthorized("https://staging-app.internal.local/health"));
+        assertThrows(SecurityException.class, () -> synced.assertAuthorized("http://169.254.169.254"));
+    }
+}

@@ -7,28 +7,43 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sentinelx.apigateway.CorrelationIdFilter;
+import com.sentinelx.authentication.JwtTokenService;
+import com.sentinelx.authentication.SecurityConfiguration;
 import com.sentinelx.orchestration.PlatformStatusController;
+import com.sentinelx.persistence.redis.RedisStateService;
+import com.sentinelx.persistence.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(PlatformStatusController.class)
-@Import(CorrelationIdFilter.class)
+@Import({CorrelationIdFilter.class, SecurityConfiguration.class})
 class PlatformStatusControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
+    @MockitoBean
+    private JwtTokenService jwtTokenService;
+
+    @MockitoBean
+    private RedisStateService redisStateService;
+
+    @MockitoBean
+    private UserRepository userRepository;
+
     @Test
     void systemStatusReturnsActiveControlPlaneMetadataAndCorrelationId() throws Exception {
         mockMvc.perform(get("/api/v1/system/status")
-                        .header(CorrelationIdFilter.HEADER_NAME, "phase2-smoke-check"))
+                        .header(CorrelationIdFilter.HEADER_NAME, "phase3-smoke-check"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "phase2-smoke-check"))
+                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "phase3-smoke-check"))
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.correlationId").value("phase2-smoke-check"))
+                .andExpect(jsonPath("$.correlationId").value("phase3-smoke-check"))
                 .andExpect(jsonPath("$.data.platform").value("SENTINELX"))
                 .andExpect(jsonPath("$.data.strictAllowlistEnabled").value(true));
     }
@@ -49,7 +64,16 @@ class PlatformStatusControllerTest {
     }
 
     @Test
-    void unknownRouteReturnsStructuredNotFoundEnvelope() throws Exception {
+    void unauthenticatedUnknownRouteReturnsUnauthorizedJsonEnvelope() throws Exception {
+        mockMvc.perform(get("/api/v1/nonexistent-endpoint"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.errorCode").value("UNAUTHORIZED"));
+    }
+
+    @Test
+    @WithMockUser(username = "viewer", roles = "VIEWER")
+    void authenticatedUnknownRouteReturnsStructuredNotFoundEnvelope() throws Exception {
         mockMvc.perform(get("/api/v1/nonexistent-endpoint"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.success").value(false))

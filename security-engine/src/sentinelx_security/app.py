@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -20,7 +21,9 @@ DEFAULT_ALLOWLIST_PATH = (
 )
 
 
-def _load_guard() -> AllowlistGuard:
+def _load_guard(authorized_targets: list[str] | None = None) -> AllowlistGuard:
+    if authorized_targets is not None:
+        return AllowlistGuard.from_authorized_targets(authorized_targets)
     if DEFAULT_ALLOWLIST_PATH.exists():
         return AllowlistGuard.from_json_file(DEFAULT_ALLOWLIST_PATH)
     return AllowlistGuard()
@@ -28,6 +31,7 @@ def _load_guard() -> AllowlistGuard:
 
 class ScopeCheckRequest(BaseModel):
     target_url: str = Field(..., min_length=4, max_length=512)
+    authorized_targets: list[str] | None = None
 
 
 app = FastAPI(
@@ -50,7 +54,16 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
+    expose_headers=["X-Correlation-ID"],
 )
+
+
+@app.middleware("http")
+async def correlation_id_middleware(request: Request, call_next):
+    correlation_id = request.headers.get("X-Correlation-ID") or str(uuid.uuid4())
+    response = await call_next(request)
+    response.headers["X-Correlation-ID"] = correlation_id
+    return response
 
 
 @app.get("/health")
@@ -75,7 +88,7 @@ def list_engines() -> dict[str, object]:
 
 @app.post("/api/v1/scope/validate")
 def validate_scope(payload: ScopeCheckRequest) -> dict[str, object]:
-    guard = _load_guard()
+    guard = _load_guard(payload.authorized_targets)
     try:
         result = guard.assert_authorized(payload.target_url)
     except ScopeViolationError as exc:
@@ -89,4 +102,3 @@ def validate_scope(payload: ScopeCheckRequest) -> dict[str, object]:
         "host": result.host,
         "reason": result.reason,
     }
-
