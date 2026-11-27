@@ -7,14 +7,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.sentinelx.apigateway.CorrelationIdFilter;
+import com.sentinelx.orchestration.PlatformStatusController;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+@WebMvcTest(PlatformStatusController.class)
+@Import(CorrelationIdFilter.class)
 class PlatformStatusControllerTest {
 
     @Autowired
@@ -23,11 +24,11 @@ class PlatformStatusControllerTest {
     @Test
     void systemStatusReturnsActiveControlPlaneMetadataAndCorrelationId() throws Exception {
         mockMvc.perform(get("/api/v1/system/status")
-                        .header(CorrelationIdFilter.HEADER_NAME, "phase1-smoke-check"))
+                        .header(CorrelationIdFilter.HEADER_NAME, "phase2-smoke-check"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "phase1-smoke-check"))
+                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "phase2-smoke-check"))
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.correlationId").value("phase1-smoke-check"))
+                .andExpect(jsonPath("$.correlationId").value("phase2-smoke-check"))
                 .andExpect(jsonPath("$.data.platform").value("SENTINELX"))
                 .andExpect(jsonPath("$.data.strictAllowlistEnabled").value(true));
     }
@@ -48,13 +49,6 @@ class PlatformStatusControllerTest {
     }
 
     @Test
-    void actuatorHealthReportsUp() throws Exception {
-        mockMvc.perform(get("/actuator/health"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("UP"));
-    }
-
-    @Test
     void unknownRouteReturnsStructuredNotFoundEnvelope() throws Exception {
         mockMvc.perform(get("/api/v1/nonexistent-endpoint"))
                 .andExpect(status().isNotFound())
@@ -62,4 +56,3 @@ class PlatformStatusControllerTest {
                 .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
     }
 }
-

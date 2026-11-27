@@ -35,8 +35,21 @@
    npm.cmd --prefix frontend run lint
    npm.cmd --prefix frontend run build
    ```
-6. Start infrastructure profiles only as needed (e.g., Phase 2+):
+6. Start the polyglot database containers (`core`, `docs`, `graph`) and initialize MongoDB validators & Neo4j constraints:
    ```powershell
-   powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 -Profiles core
+   powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 -Profiles core,docs,graph
+   powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
+   ```
+   *(If default ports `5432`, `6379`, `7474`/`7687`, or `9092` are occupied by another local project, override `POSTGRES_PORT`, `REDIS_PORT`, `NEO4J_HTTP_PORT`, `NEO4J_BOLT_PORT`, and `KAFKA_PORT` in `.env` before starting Compose.)*
+7. Run live polyglot database integration tests (with `.env` loaded into the PowerShell session):
+   ```powershell
+   $env:SENTINELX_DB_INTEGRATION = "true"
+   mvn -f backend/pom.xml checkstyle:check test
+   uv run pytest -v
+   ```
+8. Verify PostgreSQL schema objects & create a local backup snapshot:
+   ```powershell
+   Get-Content .\database\postgres\01-schema-verification.sql | docker exec -i sentinelx-postgres psql -U sentinelx_app -d sentinelx
+   powershell -ExecutionPolicy Bypass -File .\database\backups\backup-databases.ps1 -Target all
    ```
 

@@ -26,7 +26,7 @@ services:
   # Profile: core (Transactional System of Record + Cache/Job State)
   # ----------------------------------------------------------------------------
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17
     container_name: sentinelx-postgres
     profiles: ["core"]
     restart: unless-stopped
@@ -53,7 +53,18 @@ services:
     profiles: ["core"]
     restart: unless-stopped
     mem_limit: 128m
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "96mb", "--maxmemory-policy", "allkeys-lru"]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-sentinelx_redis_pass}
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --maxmemory
+      - 96mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --requirepass
+      - ${REDIS_PASSWORD:-sentinelx_redis_pass}
     ports:
       - "${REDIS_PORT:-6379}:6379"
     volumes:
@@ -95,7 +106,7 @@ services:
   # Profile: graph (Asset, Dependency & Attack Path Knowledge Graph)
   # ----------------------------------------------------------------------------
   neo4j:
-    image: neo4j:5-community
+    image: neo4j:5
     container_name: sentinelx-neo4j
     profiles: ["graph"]
     restart: unless-stopped
@@ -117,7 +128,7 @@ services:
   # Profile: events (Apache Kafka Single-Node KRaft - Phase 10)
   # ----------------------------------------------------------------------------
   kafka:
-    image: apache/kafka:3.9.0
+    image: apache/kafka:4.0.0
     container_name: sentinelx-kafka
     profiles: ["events"]
     restart: unless-stopped

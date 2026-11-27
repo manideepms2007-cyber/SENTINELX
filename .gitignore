@@ -88,6 +88,8 @@ screenshots/
 database/backups/*.sql
 database/backups/*.gz
 database/backups/*.dump
+database/backups/*.rdb
+database/backups/[0-9][0-9][0-9][0-9]*
 *.db
 *.sqlite3
 *.log

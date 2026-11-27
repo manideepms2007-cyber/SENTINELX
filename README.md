@@ -48,31 +48,37 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 1 — Project Initialization)
+## Quick Start (Current Phase: Phase 2 — Database Architecture)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
 - **Build Tools:** Apache Maven 3.9+, Python 3.12 + `uv`, Node.js 24+ / `npm`
 - **Containers:** Docker Desktop with Docker Compose v2+
 
-### Verify Environment
+### Verify Environment & Start Polyglot Databases
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\check-env.ps1
+Copy-Item .env.example .env   # Customize ports/passwords locally if needed (never commit .env)
+powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 -Profiles core,docs,graph
+powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 ```
+*(Note: `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are already occupied on your host.)*
 
-### Run Services Locally (Phase 1 Baseline)
+### Run Services Locally (Phase 2 Baseline)
 1. **Backend Control Plane (`http://localhost:8080`):**
+   *(Flyway applies PostgreSQL migrations `V1` & `V2` automatically when connecting with `.env` loaded.)*
    ```powershell
    mvn -f backend/pom.xml spring-boot:run
    ```
    - Health: `http://localhost:8080/actuator/health`
+   - Polyglot Database Health: `http://localhost:8080/api/v1/system/databases/health`
    - System Status: `http://localhost:8080/api/v1/system/status`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://localhost:8000`):**
    ```powershell
    uv sync --python 3.12
-   uv run uvicorn sentinelx_security.app:app --host 127.0.0.1 --port 8000
+   uv run --directory security-engine uvicorn sentinelx_security.app:app --host 127.0.0.1 --port 8000
    ```
    - Health: `http://localhost:8000/health`
    - Engine Inventory: `http://localhost:8000/api/v1/engines`
@@ -84,7 +90,13 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-env.ps1
    npm.cmd --prefix frontend run dev
    ```
 
-4. **Run All Phase 1 Automated Tests, Linters & Static Checks:**
+4. **Database Backups & Schema Architecture:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\database\backups\backup-databases.ps1 -Target all
+   ```
+   See [documentation/04-database-architecture.md](documentation/04-database-architecture.md) for the full 4-engine schema, constraints, validators, and recovery playbooks.
+
+5. **Run All Automated Tests, Linters & Static Checks:**
    ```powershell
    mvn -f backend/pom.xml test checkstyle:check
    mvn -f qa-engine/pom.xml test checkstyle:check
@@ -94,6 +106,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\check-env.ps1
    npm.cmd --prefix frontend run lint
    npm.cmd --prefix frontend run build
    ```
+   *(Set `$env:SENTINELX_DB_INTEGRATION = "true"` after loading `.env` to execute live PostgreSQL/MongoDB/Neo4j/Redis integration tests across both Java and Python suites.)*
 
 ---
 

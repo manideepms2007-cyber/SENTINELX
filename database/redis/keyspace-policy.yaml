@@ -1,0 +1,35 @@
+# ==============================================================================
+# SENTINELX - Redis Keyspace & TTL Policy
+# ==============================================================================
+engine: redis-7
+eviction_policy: allkeys-lru
+maxmemory: 96mb
+persistence: appendonly
+
+namespaces:
+  allowlist_cache:
+    key_pattern: "sentinelx:cache:allowlist:{projectId}"
+    data_type: string_json
+    default_ttl_seconds: 300
+    purpose: "Fast read-through cache for authorized project target hosts"
+
+  project_summary_cache:
+    key_pattern: "sentinelx:cache:project:{projectId}:summary"
+    data_type: string_json
+    default_ttl_seconds: 120
+    purpose: "Dashboard summary counters and risk rollup cache"
+
+  scan_state:
+    key_pattern: "sentinelx:scan:state:{scanId}"
+    data_type: hash
+    default_ttl_seconds: 3600
+    fields: ["status", "progressPct", "scanner", "targetHost", "updatedAt"]
+    purpose: "Ephemeral active scan state tracking before persistence finalization"
+
+  job_status:
+    key_pattern: "sentinelx:job:status:{jobId}"
+    data_type: hash
+    default_ttl_seconds: 86400
+    fields: ["jobType", "status", "correlationId", "message", "updatedAt"]
+    purpose: "Asynchronous QA and security execution job state polling"
+
