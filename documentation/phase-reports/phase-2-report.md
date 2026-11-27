@@ -31,5 +31,6 @@
 | **Backup & Restore Playbook** | `backup-databases.ps1 -Target all` & `restore-postgres.ps1` | Created non-empty PostgreSQL (`52200` B), MongoDB (`1929` B), Neo4j JSON (`167` B), and Redis RDB (`89` B) artifacts; PostgreSQL restore verified with `4` roles intact |
 | **Backend Control Plane** | `mvn -f backend/pom.xml -o checkstyle:check test -B` (`SENTINELX_DB_INTEGRATION=true`) | **0 Checkstyle violations; 7 passed, 0 failed, 0 skipped** |
 | **QA Engine (3 Modules)** | `mvn -f qa-engine/pom.xml -o checkstyle:check test -B` | **0 Checkstyle violations; 5 passed, 0 failed, 0 skipped** |
-| **Python Engines & Linter** | `uv run --no-sync pytest -v` (`SENTINELX_DB_INTEGRATION=true`) & `ruff check .` | **7 passed in 10.53s**; **Ruff: All checks passed!** |
-| **Frontend Dashboard** | `npm --prefix frontend test`, `lint`, `build` | **1 passed (1)**; **ESLint: 0 errors**; **Vite production build succeeded (`5.21s`)** |
+| **Python Engines & Linter** | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) & `python -m ruff check .` | **7 passed**; **Ruff: All checks passed!** |
+| **Frontend Dashboard** | `npm.cmd --prefix frontend test`, `lint`, `build` | **1 passed (1)**; **ESLint: 0 errors**; **Vite production build succeeded** |
+

@@ -32,9 +32,14 @@ spring:
       password: ${REDIS_PASSWORD:sentinelx_redis_pass}
       connect-timeout: 5s
       timeout: 10s
+      repositories:
+        enabled: false
     mongodb:
       uri: mongodb://${MONGO_INITDB_ROOT_USERNAME:sentinelx_mongo}:${MONGO_INITDB_ROOT_PASSWORD:sentinelx_mongo_pass}@${MONGO_HOST:127.0.0.1}:${MONGO_PORT:27017}/${MONGO_DB:sentinelx_evidence}?authSource=admin
       auto-index-creation: false
+    neo4j:
+      repositories:
+        type: none
 
   neo4j:
     uri: bolt://${NEO4J_HOST:127.0.0.1}:${NEO4J_BOLT_PORT:7687}

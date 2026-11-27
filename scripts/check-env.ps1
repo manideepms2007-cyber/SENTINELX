@@ -12,7 +12,7 @@ $checks = @(
     @{ Name = "Python"; Cmd = { python --version 2>&1 } },
     @{ Name = "uv"; Cmd = { uv --version 2>&1 } },
     @{ Name = "Node.js"; Cmd = { node -v 2>&1 } },
-    @{ Name = "npm"; Cmd = { npm -v 2>&1 } },
+    @{ Name = "npm"; Cmd = { npm.cmd -v 2>&1 } },
     @{ Name = "Git"; Cmd = { git --version 2>&1 } },
     @{ Name = "Docker"; Cmd = { docker --version 2>&1 } },
     @{ Name = "Compose"; Cmd = { docker compose version 2>&1 } },

@@ -6,6 +6,9 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 
 /**
  * Entry point for the SentinelX Modular Monolith Control Plane.
+ *
+ * <p>Store-specific Spring Data repository scanning is configured in
+ * {@link com.sentinelx.persistence.PersistenceRepositoryConfiguration} so MVC web slices remain isolated.
  */
 @SpringBootApplication
 public class SentinelXApplication {

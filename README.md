@@ -52,7 +52,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
-- **Build Tools:** Apache Maven 3.9+, Python 3.12 + `uv`, Node.js 24+ / `npm`
+- **Build Tools:** Apache Maven 3.9+, Python 3.12 + `uv`, Node.js 24+ / `npm.cmd`
 - **Containers:** Docker Desktop with Docker Compose v2+
 
 ### Verify Environment & Start Polyglot Databases
@@ -62,26 +62,31 @@ Copy-Item .env.example .env   # Customize ports/passwords locally if needed (nev
 powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 -Profiles core,docs,graph
 powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 ```
-*(Note: `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are already occupied on your host.)*
+*(Note: `dev-up.ps1` auto-creates `.env` from `.env.example` if missing, verifies Docker Desktop, normalizes comma-separated profiles, and `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are occupied.)*
 
 ### Run Services Locally (Phase 2 Baseline)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Flyway applies PostgreSQL migrations `V1` & `V2` automatically when connecting with `.env` loaded.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1` & `V2`.)*
    ```powershell
-   mvn -f backend/pom.xml spring-boot:run
+   powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
    - Health: `http://localhost:8080/actuator/health`
    - Polyglot Database Health: `http://localhost:8080/api/v1/system/databases/health`
    - System Status: `http://localhost:8080/api/v1/system/status`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
-2. **Python Worker Service (`http://localhost:8000`):**
+2. **Python Worker Service (`http://127.0.0.1:8000`):**
+   *(Uses `python -m uvicorn` to avoid Smart App Control blocks on `.exe` shims and automatically falls back to signed `py -3.12` if `os error 4551` occurs.)*
    ```powershell
    uv sync --python 3.12
-   uv run --directory security-engine uvicorn sentinelx_security.app:app --host 127.0.0.1 --port 8000
+   powershell -ExecutionPolicy Bypass -File .\scripts\run-security-engine.ps1
    ```
-   - Health: `http://localhost:8000/health`
-   - Engine Inventory: `http://localhost:8000/api/v1/engines`
+   Direct command equivalent:
+   ```powershell
+   uv run --no-sync --directory security-engine python -m uvicorn sentinelx_security.app:app --host 127.0.0.1 --port 8000
+   ```
+   - Health: `http://127.0.0.1:8000/health`
+   - Engine Inventory: `http://127.0.0.1:8000/api/v1/engines`
 
 3. **Frontend Dashboard (`http://localhost:5173`):**
    *(Use `npm.cmd` in Windows PowerShell when `.ps1` script execution is restricted.)*
@@ -94,19 +99,19 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\database\backups\backup-databases.ps1 -Target all
    ```
-   See [documentation/04-database-architecture.md](documentation/04-database-architecture.md) for the full 4-engine schema, constraints, validators, and recovery playbooks.
+   See [documentation/04-database-architecture.md](documentation/04-database-architecture.md) for the full 4-engine schema, constraints, validators, and recovery playbooks, and [.antigravity/rules.md](.antigravity/rules.md) for Windows runtime recovery rules.
 
 5. **Run All Automated Tests, Linters & Static Checks:**
    ```powershell
    mvn -f backend/pom.xml test checkstyle:check
    mvn -f qa-engine/pom.xml test checkstyle:check
-   uv run pytest
-   uv run ruff check .
+   uv run --no-sync python -m pytest -v
+   uv run --no-sync python -m ruff check .
    npm.cmd --prefix frontend test
    npm.cmd --prefix frontend run lint
    npm.cmd --prefix frontend run build
    ```
-   *(Set `$env:SENTINELX_DB_INTEGRATION = "true"` after loading `.env` to execute live PostgreSQL/MongoDB/Neo4j/Redis integration tests across both Java and Python suites.)*
+   *(Set `$env:SENTINELX_DB_INTEGRATION = "true"` after loading `.env` to execute live PostgreSQL/MongoDB/Neo4j/Redis integration tests across both Java and Python suites. If Smart App Control blocks `.venv\Scripts\python.exe`, run `py -3.12 -m ...` or `& (uv python find 3.12 --no-python-downloads) -m ...` with `$env:PYTHONPATH = "security-engine\src;ai-engine\src;forensics-engine\src;.venv\Lib\site-packages"`.)*
 
 ---
 
