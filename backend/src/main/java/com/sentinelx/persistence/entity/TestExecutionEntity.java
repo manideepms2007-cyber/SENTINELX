@@ -64,6 +64,10 @@ public class TestExecutionEntity {
     @JoinColumn(name = "executed_by")
     private UserEntity executedBy;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assessment_id")
+    private AssessmentEntity assessment;
+
     @Column(name = "executed_at", nullable = false, updatable = false)
     private Instant executedAt = Instant.now();
 
@@ -141,6 +145,14 @@ public class TestExecutionEntity {
 
     public void setExecutedBy(UserEntity executedBy) {
         this.executedBy = executedBy;
+    }
+
+    public AssessmentEntity getAssessment() {
+        return assessment;
+    }
+
+    public void setAssessment(AssessmentEntity assessment) {
+        this.assessment = assessment;
     }
 
     public Instant getExecutedAt() {

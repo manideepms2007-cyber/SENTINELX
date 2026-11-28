@@ -1,7 +1,7 @@
 # SENTINELX
-### Autonomous AI-Powered Cybersecurity, Vulnerability Intelligence & QA Automation Ecosystem
+### Multi-Tenant AI-Powered Developer QA & Cybersecurity Testing Platform
 
-SentinelX is an integrated cybersecurity, vulnerability intelligence, digital forensics, and QA automation platform engineered with a modular monolith control plane (Java 21 / Spring Boot), specialized Python intelligence & security workers (FastAPI, Scikit-learn, XGBoost, PyTorch), a multi-module Java QA automation suite (Selenium, Playwright, REST Assured, TestNG/JUnit), and a React + Tailwind CSS + D3.js + Chart.js SOC/QA operations dashboard.
+SentinelX is an integrated Software Quality Assurance and Cybersecurity Testing Platform that lets developers and engineering teams connect web apps, REST APIs, GitHub repositories, or self-hosted staging targets, verify target ownership, run unified Black-box and White-box assessments across 10 testing categories, and receive actionable defect, vulnerability, and AI remediation insights from a unified SaaS control plane.
 
 > [!IMPORTANT]
 > **Authorized Security Testing Only:** All automated scans and QA probes within SentinelX strictly enforce target allowlists and explicit authorization records. Never point SentinelX against systems you do not own or hold written permission to test. See [SECURITY.md](SECURITY.md).
@@ -48,7 +48,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 3 — Authentication, Authorization & Target Scope Security)
+## Quick Start (Current Phase: Phase 3.5 — Multi-Tenant Developer Testing SaaS Foundation)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
@@ -64,15 +64,16 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 ```
 *(Note: `dev-up.ps1` auto-creates `.env` from `.env.example` if missing, verifies Docker Desktop, normalizes comma-separated profiles, and `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are occupied.)*
 
-### Run Services Locally (Phase 3 Baseline)
+### Run Services Locally (Phase 3.5 Multi-Tenant Developer Platform)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V3`.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V4`.)*
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
-   - Public Status & Health: `/actuator/health`, `/api/v1/system/status`, `/api/v1/system/databases/health`
-   - Auth Endpoints: `/api/v1/auth/register` *(first account bootstraps `ADMINISTRATOR`; subsequent public signups receive `VIEWER`)*, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/auth/me`
-   - RBAC Governance & Scope APIs (JWT Bearer required): `/api/v1/admin/users/**`, `/api/v1/audit-logs`, `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/authorize|revoke`, `/api/v1/projects/{key}/scope/validate`
+   - Public Status & Catalog: `/actuator/health`, `/api/v1/system/status`, `/api/v1/system/testing-categories`, `/api/v1/system/databases/health`
+   - Auth Endpoints: `/api/v1/auth/register` *(auto-provisions isolated personal Workspace Org; first instance user bootstraps `ADMINISTRATOR`)*, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/auth/me`
+   - Organizations & Scoped CI/CD API Keys: `/api/v1/orgs/**`, `/api/v1/orgs/{slug}/members`, `/api/v1/orgs/{slug}/api-keys` (`X-API-Key: sx_live_*`)
+   - Tenant Governance, Self-Service Verification & Unified Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://127.0.0.1:8000`):**

@@ -128,6 +128,35 @@ public class RedisStateService {
         return redisTemplate.opsForHash().entries("sentinelx:job:status:" + jobId);
     }
 
+    public void setAssessmentState(
+            String assessmentKey,
+            String status,
+            String mode,
+            int categoryCount,
+            String projectKey) {
+        String key = "sentinelx:assessment:state:" + assessmentKey;
+        try {
+            redisTemplate.opsForHash().putAll(key, Map.of(
+                    "status", status,
+                    "mode", mode,
+                    "categoryCount", String.valueOf(categoryCount),
+                    "projectKey", projectKey,
+                    "updatedAt", Instant.now().toString()));
+            redisTemplate.expire(key, DEFAULT_JOB_TTL);
+        } catch (RuntimeException ex) {
+            log.debug("Redis assessment state cache skipped for {}: {}", assessmentKey, ex.getMessage());
+        }
+    }
+
+    public Map<Object, Object> getAssessmentState(String assessmentKey) {
+        try {
+            return redisTemplate.opsForHash().entries("sentinelx:assessment:state:" + assessmentKey);
+        } catch (RuntimeException ex) {
+            log.debug("Redis assessment state read skipped for {}: {}", assessmentKey, ex.getMessage());
+            return Map.of();
+        }
+    }
+
     public void deleteKey(String key) {
         redisTemplate.delete(key);
     }

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
-describe('SentinelX Dashboard Shell', () => {
+describe('SentinelX BlackBox-Style Security & QA Platform', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
@@ -10,19 +10,63 @@ describe('SentinelX Dashboard Shell', () => {
     );
   });
 
-  it('renders platform branding, authorized scope notice, auth panel, and module cards', async () => {
+  it('renders obsidian enterprise branding, scope enforcement card, and auth workspace', async () => {
     render(<App />);
     expect(screen.getByRole('heading', { name: 'SENTINELX' })).toBeInTheDocument();
     expect(screen.getByText(/Strict Authorized Scope Enforcement Active/i)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Operator Sign In' })).toBeInTheDocument();
-    expect(screen.getByText('Control Plane')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Developer & Operator Sign In' })).toBeInTheDocument();
+    expect(screen.getByText('Multi-Tenant Control Plane')).toBeInTheDocument();
     expect(screen.getByText('QA Automation Engine')).toBeInTheDocument();
     expect(await screen.findByText(/Control Plane: OFFLINE/i)).toBeInTheDocument();
   });
 
-  it('signs in and renders project scope validator and admin RBAC panel', async () => {
-    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+  it('signs into BlackBox sidebar shell and orchestrates targets, assessments, retest, playground, and API keys', async () => {
+    let currentAssets = [
+      {
+        id: 101,
+        projectKey: 'JUICE_SHOP',
+        name: 'ShopSphere Web',
+        assetType: 'WEB_APP',
+        baseUrlOrHost: 'http://localhost:3001',
+        authorized: false,
+        authorizationRef: null as string | null,
+        authorizedByUsername: null as string | null,
+        authorizedAt: null as string | null,
+        criticality: 'HIGH',
+        repositoryUrl: 'https://github.com/sentinelx/shopsphere',
+        verificationMethod: 'ADMIN_APPROVAL',
+        verificationToken: null as string | null,
+        verifiedAt: null as string | null,
+        agentId: null,
+        createdAt: '2026-11-28T00:00:00Z',
+      },
+    ];
+
+    let currentAssessments: Array<{
+      id: number;
+      assessmentKey: string;
+      organizationSlug: string;
+      projectKey: string;
+      assetId: number;
+      assetName: string;
+      targetUrl: string;
+      repositoryUrl: string;
+      mode: string;
+      categories: string[];
+      status: string;
+      triggerSource: string;
+      parentAssessmentKey: string | null;
+      triggeredByUsername: string;
+      summary: Record<string, unknown>;
+      startedAt: string | null;
+      completedAt: string | null;
+      createdAt: string;
+    }> = [];
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      const method = init?.method ?? 'GET';
+
       if (url.endsWith('/api/v1/system/status')) {
         return Promise.resolve(
           new Response(
@@ -32,7 +76,7 @@ describe('SentinelX Dashboard Shell', () => {
                 platform: 'SENTINELX',
                 version: '0.1.0-SNAPSHOT',
                 architecture: 'modular-monolith',
-                currentPhase: 'PHASE_3_AUTH_AND_TARGET_SCOPE_SECURITY',
+                currentPhase: 'PHASE_3_5_MULTI_TENANT_DEVELOPER_SAAS',
                 strictAllowlistEnabled: true,
               },
             }),
@@ -40,6 +84,19 @@ describe('SentinelX Dashboard Shell', () => {
           ),
         );
       }
+
+      if (url.endsWith('/api/v1/system/databases/health')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: { postgresql: 'UP', redis: 'UP', mongodb: 'UP', neo4j: 'UP' },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.endsWith('/api/v1/auth/login')) {
         return Promise.resolve(
           new Response(
@@ -68,7 +125,30 @@ describe('SentinelX Dashboard Shell', () => {
           ),
         );
       }
-      if (url.endsWith('/api/v1/projects')) {
+
+      if (url.endsWith('/api/v1/orgs') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 5,
+                  slug: 'ws-secadmin',
+                  name: 'Security Admin Workspace',
+                  planTier: 'DEVELOPER',
+                  ownerUsername: 'secadmin',
+                  callerRole: 'OWNER',
+                  createdAt: '2026-11-28T00:00:00Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/api/v1/orgs/ws-secadmin/projects')) {
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -77,6 +157,7 @@ describe('SentinelX Dashboard Shell', () => {
                 {
                   id: 10,
                   projectKey: 'JUICE_SHOP',
+                  organizationSlug: 'ws-secadmin',
                   name: 'OWASP Juice Shop',
                   description: null,
                   environment: 'LAB',
@@ -90,6 +171,130 @@ describe('SentinelX Dashboard Shell', () => {
           ),
         );
       }
+
+      if (url.endsWith('/api/v1/projects/JUICE_SHOP/assets') && method === 'GET') {
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: currentAssets }), { status: 200 }),
+        );
+      }
+
+      if (url.endsWith('/verification-challenge')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assetId: 101,
+                projectKey: 'JUICE_SHOP',
+                verificationMethod: 'LOCAL_LAB',
+                verificationToken: 'sentinelx-verify-abc12345',
+                instructions: 'Confirm loopback token sentinelx-verify-abc12345',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/verify')) {
+        currentAssets = [
+          {
+            ...currentAssets[0],
+            authorized: true,
+            authorizationRef: 'VERIFIED:LOCAL_LAB:sentinelx-verify-abc1',
+            verifiedAt: '2026-11-28T00:01:00Z',
+          },
+        ];
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: currentAssets[0] }), { status: 200 }),
+        );
+      }
+
+      if (url.endsWith('/api/v1/projects/JUICE_SHOP/assessments') && method === 'GET') {
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: currentAssessments }), { status: 200 }),
+        );
+      }
+
+      if (url.endsWith('/api/v1/projects/JUICE_SHOP/assessments') && method === 'POST') {
+        const created = {
+          id: 500,
+          assessmentKey: 'ASM-DEMO001',
+          organizationSlug: 'ws-secadmin',
+          projectKey: 'JUICE_SHOP',
+          assetId: 101,
+          assetName: 'ShopSphere Web',
+          targetUrl: 'http://localhost:3001',
+          repositoryUrl: 'https://github.com/sentinelx/shopsphere',
+          mode: 'FULL',
+          categories: [
+            'FUNCTIONAL_QA',
+            'UI_TESTING',
+            'REGRESSION_TESTING',
+            'API_TESTING',
+            'PERFORMANCE_TESTING',
+            'SECURITY_TESTING',
+            'DEPENDENCY_TESTING',
+            'CONFIGURATION_TESTING',
+            'ACCESSIBILITY_TESTING',
+            'COMPATIBILITY_TESTING',
+          ],
+          status: 'QUEUED',
+          triggerSource: 'DASHBOARD',
+          parentAssessmentKey: null,
+          triggeredByUsername: 'secadmin',
+          summary: { plannedEngines: ['QA_ENGINE_PLAYWRIGHT', 'SECURITY_ENGINE_DAST'] },
+          startedAt: null,
+          completedAt: null,
+          createdAt: '2026-11-28T00:02:00Z',
+        };
+        currentAssessments = [created];
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: created }), { status: 201 }),
+        );
+      }
+
+      if (url.endsWith('/api/v1/assessments/ASM-DEMO001/retest') && method === 'POST') {
+        const retest = {
+          ...currentAssessments[0],
+          id: 501,
+          assessmentKey: 'ASM-RETEST2',
+          triggerSource: 'RETEST',
+          parentAssessmentKey: 'ASM-DEMO001',
+        };
+        currentAssessments = [retest, ...currentAssessments];
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: retest }), { status: 201 }),
+        );
+      }
+
+      if (url.endsWith('/api/v1/orgs/ws-secadmin/api-keys') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                key: {
+                  id: 77,
+                  organizationSlug: 'ws-secadmin',
+                  projectKey: null,
+                  name: 'GitHub Actions',
+                  keyPrefix: 'sx_live_demo12',
+                  scopes: ['READ', 'ASSESS_RUN'],
+                  lastUsedAt: null,
+                  expiresAt: null,
+                  revokedAt: null,
+                  createdByUsername: 'secadmin',
+                  createdAt: '2026-11-28T00:03:00Z',
+                },
+                plaintextKey: 'sx_live_demo12_secret_value_for_ci',
+              },
+            }),
+            { status: 201 },
+          ),
+        );
+      }
+
       return Promise.resolve(
         new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }),
       );
@@ -103,7 +308,45 @@ describe('SentinelX Dashboard Shell', () => {
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
 
+    // 1. Overview Dashboard loads cleanly inside sidebar shell
+    expect(await screen.findByRole('heading', { name: /Security & Quality Overview/i })).toBeInTheDocument();
+
+    // 2. Navigate to Targets & verify self-service challenge flow
+    fireEvent.click(screen.getByRole('button', { name: 'Targets' }));
     expect(await screen.findByText(/Live Target Scope Validator/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Challenge' }));
+    expect(await screen.findByText(/Ownership Verification Challenge/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Verify Ownership' }));
+    expect(await screen.findByText(/Verified & authorized asset #101/i)).toBeInTheDocument();
+
+    // 3. Navigate to Assessments, launch FULL assessment, trigger Re-test
+    fireEvent.click(screen.getByRole('button', { name: 'Assessments' }));
+    expect(await screen.findByRole('heading', { name: /Assessment Center/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Launch Assessment' }));
+    expect((await screen.findAllByText(/ASM-DEMO001/i)).length).toBeGreaterThan(0);
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
+    expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
+
+    // 4. Inspect Findings Workbench sample preview & Attack Playground
+    fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
+    fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
+    expect(await screen.findByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Attack Playground' }));
+    expect(await screen.findByRole('heading', { name: /Attack & Scope Security Playground/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test Library' }));
+    expect(await screen.findByRole('heading', { name: /Security & QA Test Library/i })).toBeInTheDocument();
+
+    // 5. Navigate to Settings -> Scoped API keys + Admin RBAC
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(await screen.findByText(/Admin RBAC User Management/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText('GitHub Actions CI'), {
+      target: { value: 'GitHub Actions' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Key' }));
+    expect(await screen.findByTestId('api-key-plaintext-banner')).toHaveTextContent(
+      'sx_live_demo12_secret_value_for_ci',
+    );
   });
 });

@@ -1,0 +1,371 @@
+import { useState, type FormEvent } from 'react';
+import { Activity, GitCompare, Play, RefreshCw } from 'lucide-react';
+import {
+  ApiClientError,
+  sentinelApi,
+  TESTING_CATEGORIES,
+  type AssessmentMode,
+  type AssessmentSummary,
+  type AssetSummary,
+} from '../../api/client';
+import { EmptyState, Panel, StatusBadge } from '../ui/Primitives';
+
+interface AssessmentsViewProps {
+  token: string;
+  projectKey: string;
+  assets: AssetSummary[];
+  assessments: AssessmentSummary[];
+  canRun: boolean;
+  preselectedCategories?: string[];
+  onRefresh: () => Promise<void>;
+  onInspectRun: (assessmentKey: string) => void;
+  onStatus: (message: string) => void;
+  onError: (message: string) => void;
+}
+
+export function AssessmentsView({
+  token,
+  projectKey,
+  assets,
+  assessments,
+  canRun,
+  preselectedCategories,
+  onRefresh,
+  onInspectRun,
+  onStatus,
+  onError,
+}: AssessmentsViewProps) {
+  const [selectedAssetId, setSelectedAssetId] = useState('');
+  const [mode, setMode] = useState<AssessmentMode>('FULL');
+  const [fullAssessment, setFullAssessment] = useState(!preselectedCategories?.length);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(
+    preselectedCategories?.length
+      ? preselectedCategories
+      : ['FUNCTIONAL_QA', 'API_TESTING', 'SECURITY_TESTING'],
+  );
+  const [intensity, setIntensity] = useState<'BASIC' | 'STANDARD' | 'COMPREHENSIVE'>('STANDARD');
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [busy, setBusy] = useState(false);
+
+  const [compareLeft, setCompareLeft] = useState('');
+  const [compareRight, setCompareRight] = useState('');
+
+  const effectiveAssetId =
+    selectedAssetId && assets.some((a) => String(a.id) === selectedAssetId)
+      ? selectedAssetId
+      : assets[0]
+        ? String(assets[0].id)
+        : '';
+
+  const filteredRuns = assessments.filter((run) =>
+    statusFilter === 'ALL' ? true : run.status === statusFilter,
+  );
+
+  const leftRun =
+    assessments.find((r) => r.assessmentKey === compareLeft) ?? assessments[1] ?? assessments[0];
+  const rightRun =
+    assessments.find((r) => r.assessmentKey === compareRight) ?? assessments[0];
+
+  function toggleCategory(category: string) {
+    setSelectedCategories((prev) =>
+      prev.includes(category) ? prev.filter((item) => item !== category) : [...prev, category],
+    );
+  }
+
+  async function handleLaunch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!projectKey || !effectiveAssetId) return;
+    setBusy(true);
+    try {
+      const created = await sentinelApi.createAssessment(token, projectKey, {
+        assetId: Number(effectiveAssetId),
+        mode,
+        fullAssessment,
+        categories: fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories,
+      });
+      onStatus(
+        `Queued ${created.mode} assessment ${created.assessmentKey} (${created.categories.length} categories, ${intensity} profile)`,
+      );
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Launch failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRetest(assessmentKey: string) {
+    setBusy(true);
+    try {
+      const retest = await sentinelApi.retestAssessment(token, assessmentKey);
+      onStatus(`Queued retest ${retest.assessmentKey} (parent ${assessmentKey})`);
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold tracking-tight text-[#F8FAFC]">Assessment Center</h1>
+          <p className="text-xs text-[#8B98A5]">
+            Configure Black-box, White-box, Full 10-category assessments, focused Retests, and run
+            comparisons.
+          </p>
+        </div>
+        <StatusBadge label={`${assessments.length} RECORDED RUNS`} tone="cyan" />
+      </div>
+
+      {canRun && (
+        <Panel
+          title="Unified Assessment Launch Wizard"
+          subtitle="Fail-closed TargetScopeService verification runs automatically before queuing"
+        >
+          <form onSubmit={(e) => void handleLaunch(e)} className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-4">
+              <label className="text-xs text-[#9FB0C0]">
+                1. Target Application
+                <select
+                  aria-label="Assessment Target App"
+                  value={effectiveAssetId}
+                  onChange={(e) => setSelectedAssetId(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                >
+                  {assets.length === 0 && <option value="">Onboard a target first</option>}
+                  {assets.map((asset) => (
+                    <option key={asset.id} value={String(asset.id)}>
+                      {asset.name} ({asset.authorized ? 'VERIFIED' : 'UNVERIFIED'})
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="text-xs text-[#9FB0C0]">
+                2. Assessment Mode
+                <select
+                  aria-label="Assessment Mode"
+                  value={mode}
+                  onChange={(e) => setMode(e.target.value as AssessmentMode)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                >
+                  <option value="FULL">FULL (Black-box + White-box)</option>
+                  <option value="BLACK_BOX">BLACK_BOX (Live App + API)</option>
+                  <option value="WHITE_BOX">WHITE_BOX (Repo SAST + SCA)</option>
+                </select>
+              </label>
+
+              <label className="text-xs text-[#9FB0C0]">
+                3. Intensity Profile
+                <select
+                  aria-label="Assessment Intensity"
+                  value={intensity}
+                  onChange={(e) =>
+                    setIntensity(e.target.value as 'BASIC' | 'STANDARD' | 'COMPREHENSIVE')
+                  }
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                >
+                  <option value="BASIC">BASIC (Fast smoke)</option>
+                  <option value="STANDARD">STANDARD (Balanced limits)</option>
+                  <option value="COMPREHENSIVE">COMPREHENSIVE (Deep suite)</option>
+                </select>
+              </label>
+
+              <div className="flex items-end">
+                <button
+                  type="submit"
+                  disabled={busy || !effectiveAssetId}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-[#A3E635] px-4 py-2 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  {busy ? 'Queuing...' : 'Launch Assessment'}
+                </button>
+              </div>
+            </div>
+
+            <div className="rounded border border-[#1F2833] bg-[#10151B] p-3">
+              <label className="flex items-center gap-2 text-xs font-medium text-[#E6EDF3]">
+                <input
+                  type="checkbox"
+                  checked={fullAssessment}
+                  onChange={(e) => setFullAssessment(e.target.checked)}
+                />
+                Full Application Assessment (All 10 QA + Cybersecurity Testing Categories)
+              </label>
+
+              {!fullAssessment && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                  {TESTING_CATEGORIES.map((category) => (
+                    <label
+                      key={category}
+                      className="flex items-center gap-1.5 rounded border border-[#1F2833] bg-[#0A0D10] px-2.5 py-1.5 text-[11px] text-[#CBD5E1]"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedCategories.includes(category)}
+                        onChange={() => toggleCategory(category)}
+                      />
+                      <span>{category.replace(/_/g, ' ')}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          </form>
+        </Panel>
+      )}
+
+      <Panel
+        title="Assessment Run History"
+        subtitle={`Project ${projectKey || 'workspace'} · Click Monitor or trigger focused Retest`}
+        actions={
+          <select
+            aria-label="Filter assessments by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1 font-mono text-[11px] text-[#E6EDF3]"
+          >
+            <option value="ALL">ALL STATUSES</option>
+            <option value="QUEUED">QUEUED</option>
+            <option value="RUNNING">RUNNING</option>
+            <option value="COMPLETED">COMPLETED</option>
+            <option value="FAILED">FAILED</option>
+          </select>
+        }
+      >
+        {filteredRuns.length === 0 ? (
+          <EmptyState
+            title="No assessment runs found"
+            description="Launch your first Full or targeted assessment above after verifying target ownership."
+          />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
+                  <th className="py-2 pr-3">Assessment ID</th>
+                  <th className="py-2 pr-3">Target</th>
+                  <th className="py-2 pr-3">Mode</th>
+                  <th className="py-2 pr-3">Suites</th>
+                  <th className="py-2 pr-3">Trigger</th>
+                  <th className="py-2 pr-3">Status</th>
+                  <th className="py-2 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1F2833]">
+                {filteredRuns.map((run) => (
+                  <tr key={run.id} className="hover:bg-[#10151B]">
+                    <td className="py-2.5 pr-3 font-mono font-semibold text-[#E6EDF3]">
+                      {run.assessmentKey}
+                      {run.parentAssessmentKey && (
+                        <span className="block text-[10px] font-normal text-[#8B98A5]">
+                          Retest of {run.parentAssessmentKey}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <span className="font-medium text-[#E6EDF3]">{run.assetName}</span>
+                      <span className="block font-mono text-[10px] text-[#6E7B88]">
+                        {run.targetUrl}
+                      </span>
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <StatusBadge label={run.mode} tone="violet" />
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono text-[#CBD5E1]">
+                      {run.categories.length} / 10
+                    </td>
+                    <td className="py-2.5 pr-3 font-mono text-[11px] text-[#9FB0C0]">
+                      {run.triggerSource}
+                    </td>
+                    <td className="py-2.5 pr-3">
+                      <StatusBadge
+                        label={run.status}
+                        tone={run.status === 'COMPLETED' ? 'green' : run.status === 'QUEUED' ? 'cyan' : 'red'}
+                      />
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onInspectRun(run.assessmentKey)}
+                          className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#22D3EE]"
+                        >
+                          <Activity className="h-3 w-3 text-cyan-400" /> Monitor
+                        </button>
+                        {canRun && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleRetest(run.assessmentKey)}
+                            className="inline-flex items-center gap-1 rounded border border-[#A3E635]/40 bg-[#A3E635]/10 px-2 py-1 text-[11px] font-medium text-[#A3E635] hover:bg-[#A3E635]/20"
+                          >
+                            <RefreshCw className="h-3 w-3" /> Re-test
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
+
+      {assessments.length >= 2 && leftRun && rightRun && (
+        <Panel
+          title="Assessment Comparison & Regression Diff"
+          subtitle="Side-by-side comparison of baseline vs latest or retest run"
+          actions={<GitCompare className="h-4 w-4 text-violet-400" />}
+        >
+          <div className="mb-3 grid gap-3 sm:grid-cols-2">
+            <select
+              aria-label="Baseline Assessment Run"
+              value={leftRun.assessmentKey}
+              onChange={(e) => setCompareLeft(e.target.value)}
+              className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+            >
+              {assessments.map((r) => (
+                <option key={r.id} value={r.assessmentKey}>
+                  Baseline: {r.assessmentKey} ({r.mode})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Comparison Assessment Run"
+              value={rightRun.assessmentKey}
+              onChange={(e) => setCompareRight(e.target.value)}
+              className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+            >
+              {assessments.map((r) => (
+                <option key={r.id} value={r.assessmentKey}>
+                  Candidate: {r.assessmentKey} ({r.triggerSource})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {[leftRun, rightRun].map((run, index) => (
+              <div
+                key={`${run.assessmentKey}-${index}`}
+                className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px]"
+              >
+                <p className="font-semibold text-[#A3E635]">{run.assessmentKey}</p>
+                <p className="mt-1 text-[#CBD5E1]">
+                  Target: {run.assetName} · Mode: {run.mode}
+                </p>
+                <p className="text-[#8B98A5]">
+                  Suites: {run.categories.length} · Trigger: {run.triggerSource} · Status: {run.status}
+                </p>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
+    </div>
+  );
+}

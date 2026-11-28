@@ -65,6 +65,26 @@ public class AssetEntity {
     @Column(name = "criticality", nullable = false, length = 16)
     private String criticality = "MEDIUM";
 
+    @Size(max = 512)
+    @Column(name = "repository_url", length = 512)
+    private String repositoryUrl;
+
+    @NotBlank
+    @Size(max = 32)
+    @Column(name = "verification_method", nullable = false, length = 32)
+    private String verificationMethod = "ADMIN_APPROVAL";
+
+    @Size(max = 128)
+    @Column(name = "verification_token", length = 128)
+    private String verificationToken;
+
+    @Column(name = "verified_at")
+    private Instant verifiedAt;
+
+    @Size(max = 64)
+    @Column(name = "agent_id", length = 64)
+    private String agentId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 
@@ -147,6 +167,46 @@ public class AssetEntity {
 
     public void setCriticality(String criticality) {
         this.criticality = criticality;
+    }
+
+    public String getRepositoryUrl() {
+        return repositoryUrl;
+    }
+
+    public void setRepositoryUrl(String repositoryUrl) {
+        this.repositoryUrl = repositoryUrl;
+    }
+
+    public String getVerificationMethod() {
+        return verificationMethod;
+    }
+
+    public void setVerificationMethod(String verificationMethod) {
+        this.verificationMethod = verificationMethod;
+    }
+
+    public String getVerificationToken() {
+        return verificationToken;
+    }
+
+    public void setVerificationToken(String verificationToken) {
+        this.verificationToken = verificationToken;
+    }
+
+    public Instant getVerifiedAt() {
+        return verifiedAt;
+    }
+
+    public void setVerifiedAt(Instant verifiedAt) {
+        this.verifiedAt = verifiedAt;
+    }
+
+    public String getAgentId() {
+        return agentId;
+    }
+
+    public void setAgentId(String agentId) {
+        this.agentId = agentId;
     }
 
     public Instant getCreatedAt() {

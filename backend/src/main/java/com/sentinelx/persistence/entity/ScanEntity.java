@@ -59,6 +59,10 @@ public class ScanEntity {
     @JoinColumn(name = "triggered_by")
     private UserEntity triggeredBy;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assessment_id")
+    private AssessmentEntity assessment;
+
     @Column(name = "started_at")
     private Instant startedAt;
 
@@ -130,6 +134,14 @@ public class ScanEntity {
 
     public void setTriggeredBy(UserEntity triggeredBy) {
         this.triggeredBy = triggeredBy;
+    }
+
+    public AssessmentEntity getAssessment() {
+        return assessment;
+    }
+
+    public void setAssessment(AssessmentEntity assessment) {
+        this.assessment = assessment;
     }
 
     public Instant getStartedAt() {

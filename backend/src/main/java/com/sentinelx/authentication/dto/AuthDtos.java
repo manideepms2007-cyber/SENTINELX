@@ -7,6 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -87,5 +88,67 @@ public final class AuthDtos {
             String correlationId,
             Map<String, Object> details,
             Instant createdAt) {
+    }
+
+    public record CreateOrganizationRequest(
+            @NotBlank
+            @Size(min = 2, max = 80)
+            @Pattern(regexp = "^[a-z0-9-]+$", message = "slug must be lowercase alphanumeric or hyphens")
+            String slug,
+            @NotBlank @Size(min = 2, max = 140) String name,
+            @Pattern(regexp = "^(DEVELOPER|TEAM|ENTERPRISE)$", message = "planTier must be DEVELOPER, TEAM, or ENTERPRISE")
+            String planTier) {
+    }
+
+    public record AddOrgMemberRequest(
+            @NotBlank @Size(min = 3, max = 64) String username,
+            @NotBlank
+            @Pattern(regexp = "^(OWNER|ADMIN|DEVELOPER|VIEWER)$", message = "invalid orgRole")
+            String orgRole) {
+    }
+
+    public record OrganizationSummary(
+            Long id,
+            String slug,
+            String name,
+            String planTier,
+            String ownerUsername,
+            String callerRole,
+            Instant createdAt) {
+    }
+
+    public record OrgMemberSummary(
+            Long id,
+            String username,
+            String email,
+            String fullName,
+            String orgRole,
+            Instant joinedAt) {
+    }
+
+    public record CreateApiKeyRequest(
+            @NotBlank @Size(min = 2, max = 120) String name,
+            @Size(max = 40) String projectKey,
+            List<@Pattern(regexp = "^(READ|SCOPE_WRITE|ASSESS_RUN)$", message = "invalid API key scope") String> scopes,
+            Integer expiresInDays) {
+    }
+
+    public record ApiKeySummary(
+            Long id,
+            String organizationSlug,
+            String projectKey,
+            String name,
+            String keyPrefix,
+            List<String> scopes,
+            Instant lastUsedAt,
+            Instant expiresAt,
+            Instant revokedAt,
+            String createdByUsername,
+            Instant createdAt) {
+    }
+
+    public record ApiKeyCreatedResponse(
+            ApiKeySummary key,
+            String plaintextKey) {
     }
 }

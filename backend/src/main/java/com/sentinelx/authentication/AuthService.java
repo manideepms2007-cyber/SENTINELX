@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.LockedException;
@@ -43,6 +44,7 @@ public class AuthService {
     private final RedisStateService redisStateService;
     private final AuditService auditService;
     private final AuthProperties authProperties;
+    private final TenantAccessService tenantAccessService;
 
     public AuthService(
             UserRepository userRepository,
@@ -53,6 +55,29 @@ public class AuthService {
             RedisStateService redisStateService,
             AuditService auditService,
             AuthProperties authProperties) {
+        this(
+                userRepository,
+                roleRepository,
+                refreshTokenRepository,
+                passwordEncoder,
+                jwtTokenService,
+                redisStateService,
+                auditService,
+                authProperties,
+                null);
+    }
+
+    @Autowired
+    public AuthService(
+            UserRepository userRepository,
+            RoleRepository roleRepository,
+            RefreshTokenRepository refreshTokenRepository,
+            PasswordEncoder passwordEncoder,
+            JwtTokenService jwtTokenService,
+            RedisStateService redisStateService,
+            AuditService auditService,
+            AuthProperties authProperties,
+            TenantAccessService tenantAccessService) {
         this.userRepository = userRepository;
         this.roleRepository = roleRepository;
         this.refreshTokenRepository = refreshTokenRepository;
@@ -61,6 +86,7 @@ public class AuthService {
         this.redisStateService = redisStateService;
         this.auditService = auditService;
         this.authProperties = authProperties;
+        this.tenantAccessService = tenantAccessService;
     }
 
     @Transactional
@@ -72,6 +98,9 @@ public class AuthService {
                 request.password(),
                 request.fullName(),
                 assignedRole);
+        if (tenantAccessService != null) {
+            tenantAccessService.ensurePersonalOrganization(saved);
+        }
 
         auditService.record(
                 saved,
@@ -222,6 +251,9 @@ public class AuthService {
                 request.password(),
                 request.fullName(),
                 request.role());
+        if (tenantAccessService != null && request.role() != RoleType.VIEWER) {
+            tenantAccessService.ensurePersonalOrganization(saved);
+        }
         UserEntity actor = userRepository.findById(admin.getUserId()).orElse(null);
         auditService.record(
                 actor, admin.getUsername(), "ADMIN_USER_CREATE", "USER", String.valueOf(saved.getId()),

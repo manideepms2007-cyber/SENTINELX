@@ -2,6 +2,7 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.authentication.AuditService;
 import com.sentinelx.authentication.SentinelUserPrincipal;
+import com.sentinelx.authentication.TenantAccessService;
 import com.sentinelx.common.ResourceNotFoundException;
 import com.sentinelx.common.ScopeViolationException;
 import com.sentinelx.orchestration.dto.ScopeDtos.ScopeValidationResponse;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,10 +37,17 @@ public class TargetScopeService {
             "metadata.google.internal",
             "metadata.azure.internal");
 
+    private static final Set<String> LOOPBACK_HOSTS = Set.of(
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "[::1]");
+
     private final AssetRepository assetRepository;
     private final ProjectRepository projectRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final TenantAccessService tenantAccessService;
     private final boolean strictAllowlist;
 
     public TargetScopeService(
@@ -46,16 +55,81 @@ public class TargetScopeService {
             ProjectRepository projectRepository,
             UserRepository userRepository,
             AuditService auditService,
+            boolean strictAllowlist) {
+        this(assetRepository, projectRepository, userRepository, auditService, null, strictAllowlist);
+    }
+
+    @Autowired
+    public TargetScopeService(
+            AssetRepository assetRepository,
+            ProjectRepository projectRepository,
+            UserRepository userRepository,
+            AuditService auditService,
+            TenantAccessService tenantAccessService,
             @Value("${sentinelx.security.strict-allowlist:true}") boolean strictAllowlist) {
         this.assetRepository = assetRepository;
         this.projectRepository = projectRepository;
         this.userRepository = userRepository;
         this.auditService = auditService;
+        this.tenantAccessService = tenantAccessService;
         this.strictAllowlist = strictAllowlist;
     }
 
     public boolean isStrictAllowlist() {
         return strictAllowlist;
+    }
+
+    /**
+     * Validates candidate target strings during asset onboarding to block metadata IPs and embedded credentials.
+     */
+    public void validateCandidateTarget(String targetValue, String assetType) {
+        String trimmed = targetValue == null ? "" : targetValue.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("Target baseUrlOrHost must not be blank");
+        }
+        if (trimmed.contains("://")) {
+            URI uri = parseUriOrThrow(trimmed);
+            String scheme = uri.getScheme();
+            if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https"))) {
+                throw new IllegalArgumentException("Unsupported target URL scheme: " + scheme);
+            }
+            if (uri.getRawUserInfo() != null) {
+                throw new ScopeViolationException("Target URL must not contain embedded credentials");
+            }
+            assertHostSafe(uri.getHost());
+            return;
+        }
+        if ("WEB_APP".equalsIgnoreCase(assetType) || "REST_API".equalsIgnoreCase(assetType)) {
+            assertHostSafe(trimmed);
+        } else if (trimmed.contains("@")) {
+            throw new ScopeViolationException("Target host must not contain embedded credentials");
+        } else {
+            String hostOnly = trimmed.toLowerCase(Locale.ROOT);
+            if (BLOCKED_METADATA_HOSTS.contains(hostOnly) || hostOnly.startsWith("169.254.")) {
+                throw new ScopeViolationException("Blocked cloud metadata or unspecified target host: " + hostOnly);
+            }
+        }
+    }
+
+    /**
+     * Returns true only when the asset target resolves strictly to local loopback addresses.
+     */
+    public boolean isLoopbackTarget(String baseUrlOrHost) {
+        if (baseUrlOrHost == null || baseUrlOrHost.isBlank()) {
+            return false;
+        }
+        String trimmed = baseUrlOrHost.trim();
+        String host = trimmed;
+        if (trimmed.contains("://")) {
+            URI uri = URI.create(trimmed);
+            host = uri.getHost();
+        } else if (trimmed.contains(":") && !trimmed.startsWith("[")) {
+            host = trimmed.substring(0, trimmed.indexOf(':'));
+        }
+        if (host == null) {
+            return false;
+        }
+        return LOOPBACK_HOSTS.contains(host.trim().toLowerCase(Locale.ROOT));
     }
 
     @Transactional(noRollbackFor = ScopeViolationException.class)
@@ -76,13 +150,16 @@ public class TargetScopeService {
             String normalizedKey = projectKey.trim().toUpperCase(Locale.ROOT);
             ProjectEntity project = projectRepository.findByProjectKey(normalizedKey)
                     .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + normalizedKey));
+            if (tenantAccessService != null && principal != null) {
+                tenantAccessService.requireProjectRead(project, principal);
+            }
             if (!"ACTIVE".equals(project.getStatus())) {
                 deny(targetUrl, projectKey, actor, actorUsername, ipAddress,
                         "Project is not ACTIVE: " + project.getStatus());
             }
             candidates = assetRepository.findByProjectIdAndAuthorizedTrue(project.getId());
         } else {
-            candidates = assetRepository.findByAuthorizedTrue();
+            candidates = filterGlobalCandidatesForPrincipal(assetRepository.findByAuthorizedTrue(), principal);
         }
 
         AssetEntity matched = candidates.stream()
@@ -203,6 +280,46 @@ public class TargetScopeService {
             return effectivePort(regScheme, regUri.getPort()) == target.port();
         }
         return target.host().equals(candidate.toLowerCase(Locale.ROOT));
+    }
+
+    private List<AssetEntity> filterGlobalCandidatesForPrincipal(
+            List<AssetEntity> rawCandidates,
+            SentinelUserPrincipal principal) {
+        if (tenantAccessService == null || principal == null || tenantAccessService.isGlobalAdminSession(principal)) {
+            return rawCandidates;
+        }
+        Set<Long> allowedOrgIds = Set.copyOf(tenantAccessService.resolveReadableOrganizationIds(principal));
+        return rawCandidates.stream()
+                .filter(asset -> {
+                    ProjectEntity project = asset.getProject();
+                    if (principal.isApiKeyAuthenticated() && principal.getScopedProjectId() != null
+                            && !principal.getScopedProjectId().equals(project.getId())) {
+                        return false;
+                    }
+                    if (project.getOrganization() != null) {
+                        return allowedOrgIds.contains(project.getOrganization().getId());
+                    }
+                    return project.getOwner() != null && project.getOwner().getId().equals(principal.getUserId());
+                })
+                .toList();
+    }
+
+    private static URI parseUriOrThrow(String target) {
+        try {
+            return URI.create(target);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Malformed target URI: " + ex.getMessage());
+        }
+    }
+
+    private static void assertHostSafe(String rawHost) {
+        if (rawHost == null || rawHost.isBlank()) {
+            throw new IllegalArgumentException("Missing target hostname");
+        }
+        String normalizedHost = rawHost.trim().toLowerCase(Locale.ROOT);
+        if (BLOCKED_METADATA_HOSTS.contains(normalizedHost) || normalizedHost.startsWith("169.254.")) {
+            throw new ScopeViolationException("Blocked cloud metadata or unspecified target host: " + normalizedHost);
+        }
     }
 
     private static int effectivePort(String scheme, int rawPort) {

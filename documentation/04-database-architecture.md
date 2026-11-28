@@ -5,19 +5,20 @@ SentinelX assigns each workload to the storage model best suited to its access p
 
 | Engine | Compose Profile | Memory Cap | Primary Responsibility |
 |---|---|---|---|
-| **PostgreSQL 17** | `core` | `512m` | ACID transactional system of record (11 relational tables, Flyway migrations, audit trails) |
-| **Redis 7** | `core` | `128m` | Sub-millisecond caching, temporary scan state hashes, asynchronous job status (`allkeys-lru` + AOF) |
+| **PostgreSQL 17** | `core` | `512m` | ACID transactional system of record (16 relational tables across Flyway `V1`–`V4`, audit trails) |
+| **Redis 7** | `core` | `128m` | Sub-millisecond caching, JWT blacklist, assessment/scan state hashes, asynchronous job status (`allkeys-lru` + AOF) |
 | **MongoDB 7** | `docs` | `384m` | Schema-validated raw scanner payloads (`ZAP`, `Semgrep`, `Trivy`, `Nmap`), assessment documents, TTL logs |
 | **Neo4j 5 Community** | `graph` | `640m` | Multi-hop relationship graph linking Applications, Assets, Dependencies, Vulnerabilities, and Security Events |
 
 ---
 
-## 1. PostgreSQL Relational Model (Flyway `V1` & `V2`)
+## 1. PostgreSQL Relational Model (Flyway `V1`–`V4`)
 Migrations reside in [backend/src/main/resources/db/migration/](../backend/src/main/resources/db/migration/) and are validated strictly at startup via Hibernate `ddl-auto: validate`:
-- **Identity & Governance:** `roles`, `users`, `audit_logs`
-- **Target Scope & Projects:** `projects`, `assets` (`chk_assets_auth_requires_ref` enforces that authorized assets carry a non-blank authorization reference)
-- **Security Assessment:** `scans`, `vulnerabilities` (composite uniqueness `(asset_id, fingerprint)`, CVSS range check `0.0-10.0`), `security_events` (JSONB + GIN index)
-- **QA Automation & Defects:** `test_cases`, `test_executions`, `bug_reports`
+- **Identity & Auth (`V1`, `V3`):** `roles`, `users`, `refresh_tokens`, `audit_logs`
+- **Multi-Tenant Organizations & API Keys (`V4`):** `organizations` (`slug`, `name`, `plan_tier`, `owner_id`), `organization_members` (`organization_id`, `user_id`, `org_role` in `OWNER`/`ADMIN`/`DEVELOPER`/`VIEWER`), `api_keys` (SHA-256 `key_hash`, `key_prefix`, `scopes`, optional `project_id`, `revoked_at`, `expires_at`)
+- **Projects & App Onboarding (`V1`, `V4`):** `projects` (scoped via `organization_id`), `assets` (`chk_assets_auth_requires_ref` enforces `is_authorized => length(authorization_ref) > 0`; `V4` adds `repository_url`, `verification_method`, `verification_token`, `verified_at`, `agent_id`)
+- **Unified Assessments (`V4`):** `assessments` (`assessment_key`, `mode` in `BLACK_BOX`/`WHITE_BOX`/`FULL`, `categories_json` JSONB, `status`, `trigger_source`, self-referential `parent_assessment_id` for retests, `summary_json` JSONB)
+- **Security Assessment & QA Automation (`V1`–`V4`):** `scans` (`assessment_id` link), `vulnerabilities` (composite uniqueness `(asset_id, fingerprint)`, CVSS `0.0-10.0`), `security_events` (JSONB + GIN), `test_cases`, `test_executions` (`assessment_id` link), `bug_reports`
 
 ---
 
@@ -37,8 +38,9 @@ All four collections enforce `validationLevel: "strict"` and `validationAction: 
 ---
 
 ## 4. Redis Keyspace (`database/redis/keyspace-policy.yaml`)
-- `sentinelx:cache:allowlist:{projectId}` (`300s` TTL)
-- `sentinelx:cache:project:{projectId}:summary` (`120s` TTL)
+- `sentinelx:cache:allowlist:{projectKey}` (`300s` TTL)
+- `sentinelx:jwt:revoked:{jti}` (remaining JWT lifetime TTL)
+- `sentinelx:assessment:state:{assessmentKey}` (`86400s` TTL Hash)
 - `sentinelx:scan:state:{scanId}` (`3600s` TTL Hash)
 - `sentinelx:job:status:{jobId}` (`86400s` TTL Hash)
 

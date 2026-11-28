@@ -41,8 +41,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiResponse<Void>> handleAccessDenied(AccessDeniedException ex) {
+        String message = (ex.getMessage() != null && !ex.getMessage().isBlank())
+                ? ex.getMessage()
+                : "Insufficient role permissions for this operation";
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
-                .body(ApiResponse.error("ACCESS_DENIED", "Insufficient role permissions for this operation"));
+                .body(ApiResponse.error("ACCESS_DENIED", message));
     }
 
     @ExceptionHandler(ConflictException.class)

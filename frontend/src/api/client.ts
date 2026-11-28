@@ -1,4 +1,21 @@
 export type RoleType = 'ADMINISTRATOR' | 'SECURITY_ANALYST' | 'QA_ENGINEER' | 'VIEWER';
+export type OrgRole = 'OWNER' | 'ADMIN' | 'DEVELOPER' | 'VIEWER';
+export type AssessmentMode = 'BLACK_BOX' | 'WHITE_BOX' | 'FULL';
+
+export const TESTING_CATEGORIES = [
+  'FUNCTIONAL_QA',
+  'UI_TESTING',
+  'REGRESSION_TESTING',
+  'API_TESTING',
+  'PERFORMANCE_TESTING',
+  'SECURITY_TESTING',
+  'DEPENDENCY_TESTING',
+  'CONFIGURATION_TESTING',
+  'ACCESSIBILITY_TESTING',
+  'COMPATIBILITY_TESTING',
+] as const;
+
+export type TestingCategory = (typeof TESTING_CATEGORIES)[number];
 
 export interface ApiEnvelope<T> {
   success: boolean;
@@ -30,9 +47,48 @@ export interface AuthSession {
   user: UserSummary;
 }
 
+export interface OrganizationSummary {
+  id: number;
+  slug: string;
+  name: string;
+  planTier: string;
+  ownerUsername: string;
+  callerRole: string;
+  createdAt: string;
+}
+
+export interface OrgMemberSummary {
+  id: number;
+  username: string;
+  email: string;
+  fullName: string;
+  orgRole: OrgRole;
+  joinedAt: string;
+}
+
+export interface ApiKeySummary {
+  id: number;
+  organizationSlug: string;
+  projectKey: string | null;
+  name: string;
+  keyPrefix: string;
+  scopes: string[];
+  lastUsedAt: string | null;
+  expiresAt: string | null;
+  revokedAt: string | null;
+  createdByUsername: string | null;
+  createdAt: string;
+}
+
+export interface ApiKeyCreatedResponse {
+  key: ApiKeySummary;
+  plaintextKey: string;
+}
+
 export interface ProjectSummary {
   id: number;
   projectKey: string;
+  organizationSlug: string | null;
   name: string;
   description: string | null;
   environment: string;
@@ -52,6 +108,40 @@ export interface AssetSummary {
   authorizedByUsername: string | null;
   authorizedAt: string | null;
   criticality: string;
+  repositoryUrl: string | null;
+  verificationMethod: string;
+  verificationToken: string | null;
+  verifiedAt: string | null;
+  agentId: string | null;
+  createdAt: string;
+}
+
+export interface VerificationChallengeResponse {
+  assetId: number;
+  projectKey: string;
+  verificationMethod: string;
+  verificationToken: string;
+  instructions: string;
+}
+
+export interface AssessmentSummary {
+  id: number;
+  assessmentKey: string;
+  organizationSlug: string | null;
+  projectKey: string;
+  assetId: number;
+  assetName: string;
+  targetUrl: string;
+  repositoryUrl: string | null;
+  mode: AssessmentMode;
+  categories: string[];
+  status: string;
+  triggerSource: string;
+  parentAssessmentKey: string | null;
+  triggeredByUsername: string | null;
+  summary: Record<string, unknown>;
+  startedAt: string | null;
+  completedAt: string | null;
   createdAt: string;
 }
 
@@ -76,6 +166,31 @@ export interface AuditLogSummary {
   correlationId: string | null;
   details: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface SystemStatusSummary {
+  platform: string;
+  version: string;
+  architecture: string;
+  currentPhase: string;
+  strictAllowlistEnabled: boolean;
+  javaVersion?: string;
+}
+
+export interface PlatformModuleDescriptor {
+  id: string;
+  name: string;
+  domain: string;
+  stack: string;
+  status: string;
+  targetPhase: number;
+}
+
+export interface DatabaseHealthSummary {
+  postgresql: string;
+  redis: string;
+  mongodb: string;
+  neo4j: string;
 }
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
@@ -119,6 +234,14 @@ async function requestJson<T>(
 }
 
 export const sentinelApi = {
+  getSystemStatus: () => requestJson<SystemStatusSummary>('/api/v1/system/status'),
+
+  getDatabaseHealth: () => requestJson<DatabaseHealthSummary>('/api/v1/system/databases/health'),
+
+  getModules: () => requestJson<PlatformModuleDescriptor[]>('/api/v1/system/modules'),
+
+  getTestingCategories: () => requestJson<string[]>('/api/v1/system/testing-categories'),
+
   login: (username: string, password: string) =>
     requestJson<AuthSession>('/api/v1/auth/login', {
       method: 'POST',
@@ -138,12 +261,59 @@ export const sentinelApi = {
       token,
     ),
 
+  listOrgs: (token: string) =>
+    requestJson<OrganizationSummary[]>('/api/v1/orgs', {}, token),
+
+  createOrg: (
+    token: string,
+    payload: { slug: string; name: string; planTier: 'DEVELOPER' | 'TEAM' | 'ENTERPRISE' },
+  ) =>
+    requestJson<OrganizationSummary>(
+      '/api/v1/orgs',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listOrgMembers: (token: string, orgSlug: string) =>
+    requestJson<OrgMemberSummary[]>(`/api/v1/orgs/${orgSlug}/members`, {}, token),
+
+  upsertOrgMember: (
+    token: string,
+    orgSlug: string,
+    payload: { username: string; orgRole: OrgRole },
+  ) =>
+    requestJson<OrgMemberSummary>(
+      `/api/v1/orgs/${orgSlug}/members`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listOrgProjects: (token: string, orgSlug: string) =>
+    requestJson<ProjectSummary[]>(`/api/v1/orgs/${orgSlug}/projects`, {}, token),
+
+  createOrgProject: (
+    token: string,
+    orgSlug: string,
+    payload: { projectKey: string; name: string; description: string; environment: string },
+  ) =>
+    requestJson<ProjectSummary>(
+      `/api/v1/orgs/${orgSlug}/projects`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
   listProjects: (token: string) =>
     requestJson<ProjectSummary[]>('/api/v1/projects', {}, token),
 
   createProject: (
     token: string,
-    payload: { projectKey: string; name: string; description: string; environment: string },
+    payload: {
+      projectKey: string;
+      name: string;
+      description: string;
+      environment: string;
+      organizationSlug?: string;
+    },
   ) =>
     requestJson<ProjectSummary>(
       '/api/v1/projects',
@@ -157,11 +327,42 @@ export const sentinelApi = {
   registerAsset: (
     token: string,
     projectKey: string,
-    payload: { name: string; assetType: string; baseUrlOrHost: string; criticality: string },
+    payload: {
+      name: string;
+      assetType: string;
+      baseUrlOrHost: string;
+      criticality: string;
+      repositoryUrl?: string;
+      verificationMethod?: string;
+    },
   ) =>
     requestJson<AssetSummary>(
       `/api/v1/projects/${projectKey}/assets`,
       { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  requestVerificationChallenge: (
+    token: string,
+    projectKey: string,
+    assetId: number,
+    verificationMethod: string,
+  ) =>
+    requestJson<VerificationChallengeResponse>(
+      `/api/v1/projects/${projectKey}/assets/${assetId}/verification-challenge`,
+      { method: 'POST', body: JSON.stringify({ verificationMethod }) },
+      token,
+    ),
+
+  verifyAssetOwnership: (
+    token: string,
+    projectKey: string,
+    assetId: number,
+    verificationToken: string,
+  ) =>
+    requestJson<AssetSummary>(
+      `/api/v1/projects/${projectKey}/assets/${assetId}/verify`,
+      { method: 'POST', body: JSON.stringify({ verificationToken }) },
       token,
     ),
 
@@ -188,6 +389,53 @@ export const sentinelApi = {
     requestJson<ScopeValidationResponse>(
       `/api/v1/projects/${projectKey}/scope/validate`,
       { method: 'POST', body: JSON.stringify({ targetUrl, projectKey }) },
+      token,
+    ),
+
+  listProjectAssessments: (token: string, projectKey: string) =>
+    requestJson<AssessmentSummary[]>(`/api/v1/projects/${projectKey}/assessments`, {}, token),
+
+  createAssessment: (
+    token: string,
+    projectKey: string,
+    payload: {
+      assetId: number;
+      mode: AssessmentMode;
+      fullAssessment: boolean;
+      categories: string[];
+    },
+  ) =>
+    requestJson<AssessmentSummary>(
+      `/api/v1/projects/${projectKey}/assessments`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  retestAssessment: (token: string, assessmentKey: string) =>
+    requestJson<AssessmentSummary>(
+      `/api/v1/assessments/${assessmentKey}/retest`,
+      { method: 'POST' },
+      token,
+    ),
+
+  listApiKeys: (token: string, orgSlug: string) =>
+    requestJson<ApiKeySummary[]>(`/api/v1/orgs/${orgSlug}/api-keys`, {}, token),
+
+  createApiKey: (
+    token: string,
+    orgSlug: string,
+    payload: { name: string; projectKey?: string; scopes: string[]; expiresInDays?: number },
+  ) =>
+    requestJson<ApiKeyCreatedResponse>(
+      `/api/v1/orgs/${orgSlug}/api-keys`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  revokeApiKey: (token: string, orgSlug: string, keyId: number) =>
+    requestJson<ApiKeySummary>(
+      `/api/v1/orgs/${orgSlug}/api-keys/${keyId}/revoke`,
+      { method: 'POST' },
       token,
     ),
 

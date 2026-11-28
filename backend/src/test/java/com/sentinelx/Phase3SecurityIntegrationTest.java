@@ -16,6 +16,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sentinelx.persistence.graph.AssetGraphService;
 import com.sentinelx.persistence.redis.RedisStateService;
 import com.sentinelx.persistence.repository.AuditLogRepository;
+import com.sentinelx.persistence.repository.OrganizationRepository;
 import com.sentinelx.persistence.repository.ProjectRepository;
 import com.sentinelx.persistence.repository.RefreshTokenRepository;
 import com.sentinelx.persistence.repository.RoleRepository;
@@ -53,6 +54,7 @@ class Phase3SecurityIntegrationTest {
     @Autowired private RoleRepository roleRepository;
     @Autowired private RefreshTokenRepository refreshTokenRepository;
     @Autowired private ProjectRepository projectRepository;
+    @Autowired private OrganizationRepository organizationRepository;
     @Autowired private AuditLogRepository auditLogRepository;
     @Autowired private RedisStateService redisStateService;
     @Autowired private AssetGraphService assetGraphService;
@@ -73,6 +75,7 @@ class Phase3SecurityIntegrationTest {
         String adminUser = "admin_" + suffix;
         String analystUser = "analyst_" + suffix;
         String viewerUser = "viewer_" + suffix;
+        String strictViewerUser = "roviewer_" + suffix;
         String password = "S3ntinelX!Pass2026";
         String projectKey = "SCOPE_" + suffix.toUpperCase();
 
@@ -148,14 +151,35 @@ class Phase3SecurityIntegrationTest {
                     .andExpect(jsonPath("$.data.role").value("SECURITY_ANALYST"));
             createdUsernames.add(analystUser);
 
-            // 3. RBAC enforcement checks for VIEWER
+            // 3. RBAC enforcement checks for platform VIEWER accounts
             mockMvc.perform(get("/api/v1/admin/users")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + viewerToken))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.errorCode").value("ACCESS_DENIED"));
 
+            mockMvc.perform(post("/api/v1/admin/users")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAccess)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "username", strictViewerUser,
+                                    "email", strictViewerUser + "@sentinelx.local",
+                                    "password", password,
+                                    "fullName", "Strict ReadOnly Viewer",
+                                    "role", "VIEWER"))))
+                    .andExpect(status().isCreated());
+            createdUsernames.add(strictViewerUser);
+
+            MvcResult roViewerLogin = mockMvc.perform(post("/api/v1/auth/login")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "username", strictViewerUser,
+                                    "password", password))))
+                    .andExpect(status().isOk())
+                    .andReturn();
+            String roViewerToken = readData(roViewerLogin).get("accessToken").asText();
+
             mockMvc.perform(post("/api/v1/projects")
-                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + viewerToken)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + roViewerToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
@@ -329,6 +353,7 @@ class Phase3SecurityIntegrationTest {
             });
             for (String username : createdUsernames) {
                 cleanupQuietly(() -> userRepository.findByUsername(username).ifPresent(user -> {
+                    organizationRepository.deleteAll(organizationRepository.findByOwnerId(user.getId()));
                     refreshTokenRepository.deleteAll(
                             refreshTokenRepository.findByUserIdAndRevokedAtIsNull(user.getId()));
                     userRepository.deleteById(user.getId());

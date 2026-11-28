@@ -3,9 +3,11 @@ package com.sentinelx.authentication;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sentinelx.common.ApiResponse;
 import com.sentinelx.persistence.redis.RedisStateService;
+import com.sentinelx.persistence.repository.ApiKeyRepository;
 import com.sentinelx.persistence.repository.UserRepository;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.MediaType;
@@ -59,10 +61,15 @@ public class SecurityConfiguration {
             JwtTokenService jwtTokenService,
             RedisStateService redisStateService,
             UserRepository userRepository,
+            ObjectProvider<ApiKeyRepository> apiKeyRepositoryProvider,
             AuthenticationEntryPoint jsonAuthenticationEntryPoint,
             AccessDeniedHandler jsonAccessDeniedHandler) throws Exception {
         JwtAuthenticationFilter jwtFilter = new JwtAuthenticationFilter(
-                jwtTokenService, redisStateService, userRepository, jsonAuthenticationEntryPoint);
+                jwtTokenService,
+                redisStateService,
+                userRepository,
+                apiKeyRepositoryProvider.getIfAvailable(),
+                jsonAuthenticationEntryPoint);
 
         return http
                 .csrf(AbstractHttpConfigurer::disable)

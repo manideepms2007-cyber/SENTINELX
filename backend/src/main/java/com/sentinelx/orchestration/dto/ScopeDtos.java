@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Request and response DTOs for projects, asset allowlists, and target scope validation.
+ * Request and response DTOs for projects, asset onboarding, verification, and scope validation.
  */
 public final class ScopeDtos {
 
@@ -22,12 +22,18 @@ public final class ScopeDtos {
             @NotBlank @Size(min = 2, max = 140) String name,
             @Size(max = 2000) String description,
             @Pattern(regexp = "^(LAB|STAGING|SANDBOX|DEV)$", message = "must be LAB, STAGING, SANDBOX, or DEV")
-            String environment) {
+            String environment,
+            @Size(max = 64) String organizationSlug) {
+
+        public CreateProjectRequest(String projectKey, String name, String description, String environment) {
+            this(projectKey, name, description, environment, null);
+        }
     }
 
     public record ProjectSummary(
             Long id,
             String projectKey,
+            String organizationSlug,
             String name,
             String description,
             String environment,
@@ -45,11 +51,41 @@ public final class ScopeDtos {
             String assetType,
             @NotBlank @Size(min = 2, max = 255) String baseUrlOrHost,
             @Pattern(regexp = "^(CRITICAL|HIGH|MEDIUM|LOW)$", message = "invalid criticality")
-            String criticality) {
+            String criticality,
+            @Size(max = 512) String repositoryUrl,
+            @Pattern(
+                    regexp = "^(ADMIN_APPROVAL|HTTP_WELL_KNOWN|DNS_TXT|GITHUB_APP|AGENT_TOKEN|LOCAL_LAB)$",
+                    message = "invalid verificationMethod")
+            String verificationMethod,
+            @Size(max = 64) String agentId) {
+
+        public RegisterAssetRequest(String name, String assetType, String baseUrlOrHost, String criticality) {
+            this(name, assetType, baseUrlOrHost, criticality, null, null, null);
+        }
     }
 
     public record AuthorizeAssetRequest(
             @NotBlank @Size(min = 3, max = 160) String authorizationRef) {
+    }
+
+    public record VerificationChallengeRequest(
+            @NotBlank
+            @Pattern(
+                    regexp = "^(HTTP_WELL_KNOWN|DNS_TXT|GITHUB_APP|AGENT_TOKEN|LOCAL_LAB)$",
+                    message = "invalid self-service verificationMethod")
+            String verificationMethod) {
+    }
+
+    public record VerificationChallengeResponse(
+            Long assetId,
+            String projectKey,
+            String verificationMethod,
+            String verificationToken,
+            String instructions) {
+    }
+
+    public record VerifyAssetOwnershipRequest(
+            @NotBlank @Size(min = 8, max = 128) String verificationToken) {
     }
 
     public record AssetSummary(
@@ -63,6 +99,11 @@ public final class ScopeDtos {
             String authorizedByUsername,
             Instant authorizedAt,
             String criticality,
+            String repositoryUrl,
+            String verificationMethod,
+            String verificationToken,
+            Instant verifiedAt,
+            String agentId,
             Instant createdAt) {
     }
 
@@ -87,3 +128,4 @@ public final class ScopeDtos {
             boolean strictModeEnabled) {
     }
 }
+

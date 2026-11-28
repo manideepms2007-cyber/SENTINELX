@@ -46,6 +46,10 @@ public class ProjectEntity {
     @JoinColumn(name = "owner_id", nullable = false)
     private UserEntity owner;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "organization_id")
+    private OrganizationEntity organization;
+
     @NotBlank
     @Size(max = 32)
     @Column(name = "environment", nullable = false, length = 32)
@@ -101,6 +105,14 @@ public class ProjectEntity {
 
     public void setOwner(UserEntity owner) {
         this.owner = owner;
+    }
+
+    public OrganizationEntity getOrganization() {
+        return organization;
+    }
+
+    public void setOrganization(OrganizationEntity organization) {
+        this.organization = organization;
     }
 
     public String getEnvironment() {

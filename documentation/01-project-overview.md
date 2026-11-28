@@ -1,16 +1,17 @@
 # 01. Project Overview — SENTINELX
 
-## Purpose
-SentinelX is an integrated cybersecurity, vulnerability intelligence, digital forensics, and QA automation platform engineered to validate software quality and application security from a unified control plane.
+## Core Vision
+> **SentinelX is a multi-tenant, AI-powered Software Quality Assurance and Cybersecurity Testing Platform that enables developers and engineering teams to connect their applications, run automated Black-box and White-box testing assessments, identify defects and vulnerabilities, and receive actionable insights and remediation guidance through a unified self-service platform.**
 
-## Core Capabilities (Phased Roadmap)
-- **Control Plane (`backend/`):** Modular Spring Boot monolith managing projects, authorized assets, RBAC, orchestration, and reporting.
-- **QA Automation (`qa-engine/`):** Multi-module Java automation framework (Selenium, Playwright, REST Assured, TestNG, JUnit 5).
-- **Security Assessment (`security-engine/`):** Authorized integration of OWASP ZAP, Semgrep, Trivy, and Nmap, plus dedicated API security testing.
-- **AI Vulnerability Intelligence (`ai-engine/`):** Baseline-benchmarked ML classification, severity prediction, duplicate clustering, and false-positive filtering with human-in-the-loop review.
-- **Digital Forensics (`forensics-engine/`):** Read-only SHA-256 evidence registration and chain-of-custody verification.
-- **Operations Dashboard (`frontend/`):** React + Tailwind CSS + D3.js + Chart.js interface.
+Instead of acting solely as an internal single-operator scanner tool, SentinelX is architected as a **developer testing SaaS platform**: developers sign up to provision an isolated organization workspace, onboard their web apps, REST APIs, GitHub repositories, or self-hosted agents, verify target ownership, choose across 10 QA and security testing categories (or launch a Full Application Assessment), and receive unified QA, security, and AI remediation results.
 
-## Safety Mandate
-All active testing is strictly gated behind target allowlists and explicit authorization records (`SECURITY.md`).
+## Core Capabilities (Phased SaaS Architecture)
+- **Multi-Tenant Control Plane (`backend/`):** Modular Spring Boot 3.5 monolith managing Developer Organizations/Workspaces, two-layer RBAC (`OWNER`, `ADMIN`, `DEVELOPER`, `VIEWER` + Platform roles), Application Onboarding & Ownership Verification, Scoped CI/CD API Keys (`sx_live_*`), and Unified Assessment Orchestration.
+- **QA Automation Engine (`qa-engine/`):** Multi-module Java engine covering Functional QA, UI Testing, Regression, API, Performance, Accessibility, and Compatibility validation with failure screenshots and JUnit/allure artifacts.
+- **Security & API Assessment Engine (`security-engine/`):** Authorized Black-box DAST & API security (OWASP ZAP, Nmap, auth/IDOR/rate-limit probes) plus White-box SAST, SCA, IaC, and secret scanning (Semgrep, Trivy, Gitleaks) plus future self-hosted private agent tunneling.
+- **AI Intelligence Engine (`ai-engine/`):** Severity scoring, finding deduplication, exploitability correlation, false-positive filtering, and developer-ready plain-English remediation playbooks.
+- **Digital Forensics & Custody (`forensics-engine/`):** Read-only SHA-256 chain-of-custody evidence hashing and tamper-evident report exports.
+- **Developer SaaS Dashboard (`frontend/`):** React 19 + TypeScript + Tailwind CSS multi-tenant workspace switcher, app onboarding & ownership verifier, 10-category Assessment Runner, CI/CD API key console, and executive/developer scorecards.
 
+## Safety & Responsible Testing Mandate
+All active probing and automated security scans remain strictly gated behind **tenant isolation**, **target ownership verification** (HTTP well-known, DNS TXT, GitHub repo verification, self-hosted agent token, Local Lab loopback challenge, or explicit Admin approval), **SSRF/cloud-metadata IP blocks**, and immutable audit trails (`SECURITY.md`).
