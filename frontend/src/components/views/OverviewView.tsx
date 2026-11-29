@@ -4,6 +4,7 @@ import {
   type AssessmentSummary,
   type AssetSummary,
   type AuditLogSummary,
+  type BugReportSummary,
   type DatabaseHealthSummary,
   type PlatformModuleDescriptor,
   type ProjectSummary,
@@ -18,6 +19,7 @@ interface OverviewViewProps {
   selectedProject: string;
   assets: AssetSummary[];
   assessments: AssessmentSummary[];
+  bugs: BugReportSummary[];
   auditLogs: AuditLogSummary[];
   apiKeys: ApiKeySummary[];
   modules: PlatformModuleDescriptor[];
@@ -31,6 +33,7 @@ export function OverviewView({
   selectedProject,
   assets,
   assessments,
+  bugs,
   auditLogs,
   apiKeys,
   modules,
@@ -41,6 +44,11 @@ export function OverviewView({
   const authorizedCount = assets.filter((a) => a.authorized).length;
   const blockedEvents = auditLogs.filter((l) => l.outcome === 'DENIED').length;
   const completedRuns = assessments.filter((a) => a.status === 'COMPLETED').length;
+  const openDefects = bugs.filter((b) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length;
+  const criticalCount = bugs.filter((b) => b.severity === 'CRITICAL').length;
+  const highCount = bugs.filter((b) => b.severity === 'HIGH').length;
+  const mediumCount = bugs.filter((b) => b.severity === 'MEDIUM').length;
+  const lowCount = bugs.filter((b) => b.severity === 'LOW').length;
   const queuedOrRunning = assessments.filter(
     (a) => a.status === 'QUEUED' || a.status === 'RUNNING',
   ).length;
@@ -72,13 +80,13 @@ export function OverviewView({
             Security &amp; Quality Overview
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Real-time control plane state for project{' '}
+            Real-time control plane and Phase 4 QA telemetry for project{' '}
             <code className="text-[#A3E635]">{selectedProject || 'workspace'}</code>. Scanners and
-            QA runners execute in Phases 4–8.
+            security adapters expand in Phases 5–8.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="PHASE 3.5 LIVE CONTROL PLANE" tone="lime" />
+          <StatusBadge label="PHASE 4 QA ENGINE ACTIVE" tone="lime" />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>
@@ -112,9 +120,10 @@ export function OverviewView({
           onClick={() => onNavigate('score')}
         />
         <KpiCard
-          label="Findings Engine"
-          value={0}
-          hint="Awaiting Phase 5–7 scanner adapters"
+          label="Open Defects & Findings"
+          value={openDefects}
+          hint={`${bugs.length} persisted in bug_reports`}
+          accent={openDefects > 0 ? 'red' : 'green'}
           onClick={() => onNavigate('findings')}
         />
         <KpiCard
@@ -156,10 +165,10 @@ export function OverviewView({
               </p>
               <HorizontalBreakdownBar
                 items={[
-                  { label: 'Critical', count: 0, color: '#EF4444' },
-                  { label: 'High', count: 0, color: '#F97316' },
-                  { label: 'Medium', count: 0, color: '#F59E0B' },
-                  { label: 'Low', count: 0, color: '#3B82F6' },
+                  { label: 'Critical', count: criticalCount, color: '#EF4444' },
+                  { label: 'High', count: highCount, color: '#F97316' },
+                  { label: 'Medium', count: mediumCount, color: '#F59E0B' },
+                  { label: 'Low', count: lowCount, color: '#3B82F6' },
                   { label: 'Info', count: 0, color: '#22D3EE' },
                 ]}
               />

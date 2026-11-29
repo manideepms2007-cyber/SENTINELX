@@ -76,7 +76,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                 platform: 'SENTINELX',
                 version: '0.1.0-SNAPSHOT',
                 architecture: 'modular-monolith',
-                currentPhase: 'PHASE_3_5_MULTI_TENANT_DEVELOPER_SAAS',
+                currentPhase: 'PHASE_4_QA_AUTOMATION_ENGINE',
                 strictAllowlistEnabled: true,
               },
             }),
@@ -268,6 +268,92 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.includes('/execute-qa') && method === 'POST') {
+        currentAssessments = currentAssessments.map((item) =>
+          url.includes(item.assessmentKey)
+            ? { ...item, status: 'COMPLETED', summary: { ...item.summary, qaPassed: 5, qaFailed: 1 } }
+            : item,
+        );
+        const key = url.includes('ASM-RETEST2') ? 'ASM-RETEST2' : 'ASM-DEMO001';
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assessment: currentAssessments.find((a) => a.assessmentKey === key) ?? currentAssessments[0],
+                passedCount: 5,
+                failedCount: 1,
+                skippedCount: 0,
+                totalDurationMs: 145,
+                p95LatencyMs: 28,
+                accessibilityScore: 70,
+                executions: [
+                  {
+                    id: 901,
+                    caseKey: 'QA-UI-01',
+                    title: 'UI DOM structure verification',
+                    suiteType: 'UI',
+                    priority: 'P0',
+                    executionBatchId: 'QA-BATCH-1',
+                    status: 'PASSED',
+                    durationMs: 42,
+                    browserOrClient: 'HTTP_DOM_INSPECTOR',
+                    failureReason: null,
+                    screenshotPath: 'ASM-DEMO001-ui.png',
+                    screenshotUrl: '/api/v1/assessments/ASM-DEMO001/screenshots/ASM-DEMO001-ui.png',
+                    executedAt: '2026-11-29T00:00:00Z',
+                  },
+                ],
+                bugs: [
+                  {
+                    id: 801,
+                    bugKey: 'BUG-PHASE401',
+                    projectKey: 'JUICE_SHOP',
+                    testExecutionId: 902,
+                    caseKey: 'QA-A11Y-01',
+                    title: 'Accessibility score 70/100 below 80 threshold',
+                    description: 'Missing lang attribute on root html',
+                    severity: 'MEDIUM',
+                    status: 'OPEN',
+                    reportedByUsername: 'secadmin',
+                    createdAt: '2026-11-29T00:00:00Z',
+                    updatedAt: '2026-11-29T00:00:00Z',
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/api/v1/projects/JUICE_SHOP/bugs') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 801,
+                  bugKey: 'BUG-PHASE401',
+                  projectKey: 'JUICE_SHOP',
+                  testExecutionId: 902,
+                  caseKey: 'QA-A11Y-01',
+                  title: 'Accessibility score 70/100 below 80 threshold',
+                  description: 'Missing lang attribute on root html',
+                  severity: 'MEDIUM',
+                  status: 'OPEN',
+                  reportedByUsername: 'secadmin',
+                  createdAt: '2026-11-29T00:00:00Z',
+                  updatedAt: '2026-11-29T00:00:00Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.endsWith('/api/v1/orgs/ws-secadmin/api-keys') && method === 'POST') {
         return Promise.resolve(
           new Response(
@@ -327,8 +413,9 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
     expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
 
-    // 4. Inspect Findings Workbench sample preview & Attack Playground
+    // 4. Inspect persisted Phase 4 QA defect + sample findings + Attack Playground
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
+    expect((await screen.findAllByText(/BUG-PHASE401/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
     expect(await screen.findByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).toBeInTheDocument();
 

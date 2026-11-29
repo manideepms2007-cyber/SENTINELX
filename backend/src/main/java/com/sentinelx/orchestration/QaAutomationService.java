@@ -1,0 +1,435 @@
+package com.sentinelx.orchestration;
+
+import com.sentinelx.authentication.AuditService;
+import com.sentinelx.authentication.SentinelUserPrincipal;
+import com.sentinelx.authentication.TenantAccessService;
+import com.sentinelx.common.ResourceNotFoundException;
+import com.sentinelx.common.ScopeViolationException;
+import com.sentinelx.orchestration.QaProbeExecutor.DetectedDefect;
+import com.sentinelx.orchestration.QaProbeExecutor.ExecutedCheck;
+import com.sentinelx.orchestration.QaProbeExecutor.ProbeBatchOutcome;
+import com.sentinelx.orchestration.dto.QaDtos.BugReportSummary;
+import com.sentinelx.orchestration.dto.QaDtos.ExecuteQaRequest;
+import com.sentinelx.orchestration.dto.QaDtos.QaAssessmentResultResponse;
+import com.sentinelx.orchestration.dto.QaDtos.TestExecutionSummary;
+import com.sentinelx.orchestration.dto.QaDtos.UpdateBugStatusRequest;
+import com.sentinelx.persistence.entity.AssessmentEntity;
+import com.sentinelx.persistence.entity.AssetEntity;
+import com.sentinelx.persistence.entity.BugReportEntity;
+import com.sentinelx.persistence.entity.ProjectEntity;
+import com.sentinelx.persistence.entity.TestCaseEntity;
+import com.sentinelx.persistence.entity.TestExecutionEntity;
+import com.sentinelx.persistence.entity.UserEntity;
+import com.sentinelx.persistence.redis.RedisStateService;
+import com.sentinelx.persistence.repository.AssessmentRepository;
+import com.sentinelx.persistence.repository.BugReportRepository;
+import com.sentinelx.persistence.repository.ProjectRepository;
+import com.sentinelx.persistence.repository.TestCaseRepository;
+import com.sentinelx.persistence.repository.TestExecutionRepository;
+import com.sentinelx.persistence.repository.UserRepository;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
+
+/**
+ * Executes scoped Phase 4 QA assessments, persists test executions and defects, and serves screenshots.
+ */
+@Service
+public class QaAutomationService {
+
+    private static final Pattern SAFE_PNG_NAME = Pattern.compile("^[A-Za-z0-9._-]+\\.png$");
+
+    private final AssessmentRepository assessmentRepository;
+    private final ProjectRepository projectRepository;
+    private final TestCaseRepository testCaseRepository;
+    private final TestExecutionRepository testExecutionRepository;
+    private final BugReportRepository bugReportRepository;
+    private final UserRepository userRepository;
+    private final TenantAccessService tenantAccessService;
+    private final TargetScopeService targetScopeService;
+    private final RedisStateService redisStateService;
+    private final AuditService auditService;
+    private final QaProbeExecutor probeExecutor;
+    private final TransactionTemplate transactionTemplate;
+
+    public QaAutomationService(
+            AssessmentRepository assessmentRepository,
+            ProjectRepository projectRepository,
+            TestCaseRepository testCaseRepository,
+            TestExecutionRepository testExecutionRepository,
+            BugReportRepository bugReportRepository,
+            UserRepository userRepository,
+            TenantAccessService tenantAccessService,
+            TargetScopeService targetScopeService,
+            RedisStateService redisStateService,
+            AuditService auditService,
+            QaProbeExecutor probeExecutor,
+            TransactionTemplate transactionTemplate) {
+        this.assessmentRepository = assessmentRepository;
+        this.projectRepository = projectRepository;
+        this.testCaseRepository = testCaseRepository;
+        this.testExecutionRepository = testExecutionRepository;
+        this.bugReportRepository = bugReportRepository;
+        this.userRepository = userRepository;
+        this.tenantAccessService = tenantAccessService;
+        this.targetScopeService = targetScopeService;
+        this.redisStateService = redisStateService;
+        this.auditService = auditService;
+        this.probeExecutor = probeExecutor;
+        this.transactionTemplate = transactionTemplate;
+    }
+
+    /**
+     * Validates scope, runs QA probes outside any long PostgreSQL transaction, and persists results cleanly.
+     */
+    public QaAssessmentResultResponse executeQaAssessment(
+            String assessmentKey,
+            ExecuteQaRequest request,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        AssessmentSnapshot snapshot = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
+            ProjectEntity project = assessment.getProject();
+            tenantAccessService.requireProjectAssess(project, principal);
+            AssetEntity asset = assessment.getAsset();
+            UserEntity actor = userRepository.findById(principal.getUserId())
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+            if (!asset.isAuthorized() || asset.getAuthorizationRef() == null
+                    || asset.getAuthorizationRef().isBlank()) {
+                auditService.recordGuaranteed(
+                        actor, actor.getUsername(), "QA_EXECUTION_BLOCKED", "ASSESSMENT",
+                        assessment.getAssessmentKey(), "DENIED", ipAddress,
+                        Map.of("reason", "ASSET_NOT_AUTHORIZED"));
+                throw new ScopeViolationException(
+                        "Target asset '" + asset.getName() + "' is not authorized for QA execution");
+            }
+            if ("BLACK_BOX".equals(assessment.getMode()) || "FULL".equals(assessment.getMode())) {
+                targetScopeService.assertAuthorized(
+                        asset.getBaseUrlOrHost(), project.getProjectKey(), principal, ipAddress);
+            }
+
+            assessment.setStatus("RUNNING");
+            if (assessment.getStartedAt() == null) {
+                assessment.setStartedAt(Instant.now());
+            }
+            assessmentRepository.saveAndFlush(assessment);
+
+            return new AssessmentSnapshot(
+                    assessment.getId(),
+                    assessment.getAssessmentKey(),
+                    project.getProjectKey(),
+                    asset.getBaseUrlOrHost(),
+                    assessment.getMode(),
+                    Set.copyOf(assessment.getCategoriesJson()),
+                    assessment.getParentAssessment() != null
+                            ? assessment.getParentAssessment().getAssessmentKey()
+                            : null);
+        }));
+
+        redisStateService.setAssessmentState(
+                snapshot.assessmentKey(),
+                "RUNNING",
+                snapshot.mode(),
+                snapshot.categories().size(),
+                snapshot.projectKey());
+
+        long p95BudgetMs = (request != null && request.p95BudgetMs() != null) ? request.p95BudgetMs() : 2_000L;
+        boolean captureShot = request == null || !Boolean.FALSE.equals(request.captureScreenshot());
+        boolean enableBrowserCapture = request != null && Boolean.TRUE.equals(request.enableBrowserCapture());
+
+        ProbeBatchOutcome outcome = probeExecutor.executeProbes(
+                snapshot.assessmentKey(),
+                snapshot.mode(),
+                snapshot.targetUrl(),
+                snapshot.categories(),
+                p95BudgetMs,
+                captureShot,
+                enableBrowserCapture,
+                snapshot.parentAssessmentKey());
+
+        QaAssessmentResultResponse persisted = Objects.requireNonNull(transactionTemplate.execute(status -> {
+            AssessmentEntity assessment = findAssessmentOrThrow(snapshot.assessmentKey());
+            ProjectEntity project = assessment.getProject();
+            AssetEntity asset = assessment.getAsset();
+            UserEntity actor = userRepository.findById(principal.getUserId())
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+            String batchId = "QA-" + snapshot.assessmentKey() + "-"
+                    + UUID.randomUUID().toString().substring(0, 6).toUpperCase(Locale.ROOT);
+            Map<String, TestExecutionEntity> executionsByCase = new LinkedHashMap<>();
+
+            for (ExecutedCheck check : outcome.checks()) {
+                TestCaseEntity testCase = testCaseRepository.findByProjectIdAndCaseKey(project.getId(), check.caseKey())
+                        .orElseGet(() -> {
+                            TestCaseEntity tc = new TestCaseEntity();
+                            tc.setProject(project);
+                            tc.setCaseKey(check.caseKey());
+                            tc.setTitle(check.title());
+                            tc.setSuiteType(check.suiteType());
+                            tc.setPriority(check.priority());
+                            tc.setAutomated(true);
+                            tc.setActive(true);
+                            return testCaseRepository.saveAndFlush(tc);
+                        });
+
+                TestExecutionEntity exec = new TestExecutionEntity();
+                exec.setTestCase(testCase);
+                exec.setAsset(asset);
+                exec.setAssessment(assessment);
+                exec.setExecutionBatchId(batchId);
+                exec.setStatus(check.status());
+                exec.setDurationMs(check.durationMs());
+                exec.setBrowserOrClient(check.browserOrClient());
+                exec.setFailureReason(check.failureReason());
+                exec.setScreenshotPath(check.screenshotFileName());
+                exec.setExecutedBy(actor);
+                executionsByCase.put(check.caseKey(), testExecutionRepository.saveAndFlush(exec));
+            }
+
+            for (DetectedDefect defect : outcome.defects()) {
+                BugReportEntity bug = new BugReportEntity();
+                bug.setProject(project);
+                bug.setTestExecution(executionsByCase.get(defect.caseKey()));
+                bug.setBugKey("BUG-" + UUID.randomUUID().toString()
+                        .replace("-", "")
+                        .substring(0, 8)
+                        .toUpperCase(Locale.ROOT));
+                bug.setTitle(truncate(defect.title(), 195));
+                bug.setDescription(defect.description());
+                bug.setSeverity(defect.severity());
+                bug.setStatus("OPEN");
+                bug.setReportedBy(actor);
+                bugReportRepository.saveAndFlush(bug);
+            }
+
+            Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
+            summary.put("qaPassed", outcome.passedCount());
+            summary.put("qaFailed", outcome.failedCount());
+            summary.put("qaSkipped", outcome.skippedCount());
+            summary.put("qaDurationMs", outcome.totalDurationMs());
+            summary.put("p95LatencyMs", outcome.p95LatencyMs());
+            summary.put("accessibilityScore", outcome.accessibilityScore());
+            summary.put("bugsLogged", outcome.defects().size());
+            summary.put("executionBatchId", batchId);
+            summary.put("executedAt", Instant.now().toString());
+
+            assessment.setSummaryJson(summary);
+            assessment.setStatus("COMPLETED");
+            assessment.setCompletedAt(Instant.now());
+            AssessmentEntity savedAssessment = assessmentRepository.saveAndFlush(assessment);
+
+            auditService.record(
+                    actor,
+                    actor.getUsername(),
+                    "ASSESSMENT_QA_EXECUTED",
+                    "ASSESSMENT",
+                    savedAssessment.getAssessmentKey(),
+                    "SUCCESS",
+                    ipAddress,
+                    Map.of(
+                            "projectKey", project.getProjectKey(),
+                            "batchId", batchId,
+                            "passed", outcome.passedCount(),
+                            "failed", outcome.failedCount(),
+                            "bugsLogged", outcome.defects().size()));
+
+            return buildResultResponse(savedAssessment);
+        }));
+
+        redisStateService.setAssessmentState(
+                snapshot.assessmentKey(),
+                "COMPLETED",
+                snapshot.mode(),
+                snapshot.categories().size(),
+                snapshot.projectKey());
+
+        return persisted;
+    }
+
+    @Transactional(readOnly = true)
+    public QaAssessmentResultResponse getQaResults(String assessmentKey, SentinelUserPrincipal principal) {
+        AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
+        tenantAccessService.requireProjectRead(assessment.getProject(), principal);
+        return buildResultResponse(assessment);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BugReportSummary> listProjectBugs(String projectKey, SentinelUserPrincipal principal) {
+        ProjectEntity project = findProjectOrThrow(projectKey);
+        tenantAccessService.requireProjectRead(project, principal);
+        return bugReportRepository.findByProjectIdOrderByCreatedAtDesc(project.getId()).stream()
+                .map(QaAutomationService::toBugSummary)
+                .toList();
+    }
+
+    @Transactional
+    public BugReportSummary updateBugStatus(
+            String projectKey,
+            Long bugId,
+            UpdateBugStatusRequest request,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        ProjectEntity project = findProjectOrThrow(projectKey);
+        tenantAccessService.requireProjectWrite(project, principal);
+        BugReportEntity bug = bugReportRepository.findByIdAndProjectId(bugId, project.getId())
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "Bug " + bugId + " not found in project " + project.getProjectKey()));
+        String nextStatus = request.status().trim().toUpperCase(Locale.ROOT);
+        bug.setStatus(nextStatus);
+        BugReportEntity saved = bugReportRepository.saveAndFlush(bug);
+
+        UserEntity actor = userRepository.findById(principal.getUserId()).orElse(null);
+        auditService.record(
+                actor,
+                principal.getUsername(),
+                "BUG_STATUS_UPDATED",
+                "BUG_REPORT",
+                saved.getBugKey(),
+                "SUCCESS",
+                ipAddress,
+                Map.of("projectKey", project.getProjectKey(), "status", nextStatus));
+        return toBugSummary(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] loadScreenshotBytes(
+            String assessmentKey,
+            String fileName,
+            SentinelUserPrincipal principal) {
+        AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
+        tenantAccessService.requireProjectRead(assessment.getProject(), principal);
+        if (fileName == null || !SAFE_PNG_NAME.matcher(fileName).matches()) {
+            throw new IllegalArgumentException("Invalid screenshot filename");
+        }
+        Path root = probeExecutor.getScreenshotRootDir();
+        Path filePath = root.resolve(assessment.getAssessmentKey()).resolve(fileName).normalize();
+        if (!filePath.startsWith(root) || !Files.isRegularFile(filePath)) {
+            throw new ResourceNotFoundException("Screenshot not found: " + fileName);
+        }
+        try {
+            return Files.readAllBytes(filePath);
+        } catch (IOException ex) {
+            throw new ResourceNotFoundException("Unable to read screenshot: " + fileName);
+        }
+    }
+
+    private QaAssessmentResultResponse buildResultResponse(AssessmentEntity assessment) {
+        List<TestExecutionEntity> execEntities =
+                testExecutionRepository.findByAssessmentIdOrderByExecutedAtDesc(assessment.getId());
+        Set<Long> execIds = new LinkedHashSet<>();
+        List<TestExecutionSummary> executions = execEntities.stream()
+                .peek(e -> execIds.add(e.getId()))
+                .map(exec -> toExecutionSummary(exec, assessment.getAssessmentKey()))
+                .toList();
+
+        List<BugReportSummary> bugs = bugReportRepository.findByProjectIdOrderByCreatedAtDesc(assessment.getProject().getId())
+                .stream()
+                .filter(b -> b.getTestExecution() != null && execIds.contains(b.getTestExecution().getId()))
+                .map(QaAutomationService::toBugSummary)
+                .toList();
+
+        int passed = (int) execEntities.stream().filter(e -> "PASSED".equals(e.getStatus())).count();
+        int failed = (int) execEntities.stream()
+                .filter(e -> "FAILED".equals(e.getStatus()) || "ERROR".equals(e.getStatus())).count();
+        int skipped = (int) execEntities.stream().filter(e -> "SKIPPED".equals(e.getStatus())).count();
+
+        Map<String, Object> summary = assessment.getSummaryJson();
+        long totalDuration = numberOrZero(summary.get("qaDurationMs"));
+        long p95Ms = numberOrZero(summary.get("p95LatencyMs"));
+        int a11yScore = (int) (summary.get("accessibilityScore") instanceof Number n ? n.longValue() : 100L);
+
+        return new QaAssessmentResultResponse(
+                AssessmentService.toSummary(assessment),
+                passed,
+                failed,
+                skipped,
+                totalDuration,
+                p95Ms,
+                a11yScore,
+                executions,
+                bugs);
+    }
+
+    private ProjectEntity findProjectOrThrow(String projectKey) {
+        String key = projectKey.trim().toUpperCase(Locale.ROOT);
+        return projectRepository.findByProjectKey(key)
+                .orElseThrow(() -> new ResourceNotFoundException("Project not found: " + key));
+    }
+
+    private AssessmentEntity findAssessmentOrThrow(String assessmentKey) {
+        String key = assessmentKey.trim().toUpperCase(Locale.ROOT);
+        return assessmentRepository.findByAssessmentKey(key)
+                .orElseThrow(() -> new ResourceNotFoundException("Assessment not found: " + key));
+    }
+
+    private static TestExecutionSummary toExecutionSummary(TestExecutionEntity entity, String assessmentKey) {
+        String shotName = entity.getScreenshotPath();
+        String shotUrl = (shotName != null && !shotName.isBlank())
+                ? "/api/v1/assessments/" + assessmentKey + "/screenshots/" + shotName
+                : null;
+        return new TestExecutionSummary(
+                entity.getId(),
+                entity.getTestCase().getCaseKey(),
+                entity.getTestCase().getTitle(),
+                entity.getTestCase().getSuiteType(),
+                entity.getTestCase().getPriority(),
+                entity.getExecutionBatchId(),
+                entity.getStatus(),
+                entity.getDurationMs(),
+                entity.getBrowserOrClient(),
+                entity.getFailureReason(),
+                shotName,
+                shotUrl,
+                entity.getExecutedAt());
+    }
+
+    private static BugReportSummary toBugSummary(BugReportEntity bug) {
+        return new BugReportSummary(
+                bug.getId(),
+                bug.getBugKey(),
+                bug.getProject().getProjectKey(),
+                bug.getTestExecution() != null ? bug.getTestExecution().getId() : null,
+                bug.getTestExecution() != null && bug.getTestExecution().getTestCase() != null
+                        ? bug.getTestExecution().getTestCase().getCaseKey()
+                        : null,
+                bug.getTitle(),
+                bug.getDescription(),
+                bug.getSeverity(),
+                bug.getStatus(),
+                bug.getReportedBy() != null ? bug.getReportedBy().getUsername() : null,
+                bug.getCreatedAt(),
+                bug.getUpdatedAt());
+    }
+
+    private static long numberOrZero(Object value) {
+        return value instanceof Number n ? n.longValue() : 0L;
+    }
+
+    private static String truncate(String value, int maxLen) {
+        return value.length() <= maxLen ? value : value.substring(0, maxLen);
+    }
+
+    private record AssessmentSnapshot(
+            Long assessmentId,
+            String assessmentKey,
+            String projectKey,
+            String targetUrl,
+            String mode,
+            Set<String> categories,
+            String parentAssessmentKey) {
+    }
+}

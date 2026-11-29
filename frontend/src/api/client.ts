@@ -193,6 +193,51 @@ export interface DatabaseHealthSummary {
   neo4j: string;
 }
 
+export type BugStatus = 'OPEN' | 'IN_PROGRESS' | 'VERIFIED' | 'CLOSED';
+
+export interface TestExecutionSummary {
+  id: number;
+  caseKey: string;
+  title: string;
+  suiteType: string;
+  priority: string;
+  executionBatchId: string;
+  status: string;
+  durationMs: number;
+  browserOrClient: string | null;
+  failureReason: string | null;
+  screenshotPath: string | null;
+  screenshotUrl: string | null;
+  executedAt: string;
+}
+
+export interface BugReportSummary {
+  id: number;
+  bugKey: string;
+  projectKey: string;
+  testExecutionId: number | null;
+  caseKey: string | null;
+  title: string;
+  description: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW';
+  status: BugStatus;
+  reportedByUsername: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QaAssessmentResultResponse {
+  assessment: AssessmentSummary;
+  passedCount: number;
+  failedCount: number;
+  skippedCount: number;
+  totalDurationMs: number;
+  p95LatencyMs: number;
+  accessibilityScore: number;
+  executions: TestExecutionSummary[];
+  bugs: BugReportSummary[];
+}
+
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
 
 export class ApiClientError extends Error {
@@ -417,6 +462,49 @@ export const sentinelApi = {
       { method: 'POST' },
       token,
     ),
+
+  executeQa: (
+    token: string,
+    assessmentKey: string,
+    payload: {
+      p95BudgetMs?: number;
+      captureScreenshot?: boolean;
+      enableBrowserCapture?: boolean;
+    } = {},
+  ) =>
+    requestJson<QaAssessmentResultResponse>(
+      `/api/v1/assessments/${assessmentKey}/execute-qa`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  getQaResults: (token: string, assessmentKey: string) =>
+    requestJson<QaAssessmentResultResponse>(
+      `/api/v1/assessments/${assessmentKey}/qa-results`,
+      {},
+      token,
+    ),
+
+  listProjectBugs: (token: string, projectKey: string) =>
+    requestJson<BugReportSummary[]>(`/api/v1/projects/${projectKey}/bugs`, {}, token),
+
+  updateBugStatus: (token: string, projectKey: string, bugId: number, status: BugStatus) =>
+    requestJson<BugReportSummary>(
+      `/api/v1/projects/${projectKey}/bugs/${bugId}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status }) },
+      token,
+    ),
+
+  fetchAuthenticatedBlobUrl: async (token: string, relativePath: string): Promise<string> => {
+    const response = await fetch(`${API_BASE}${relativePath}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new ApiClientError(response.status, 'SCREENSHOT_ERROR', `HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    return URL.createObjectURL(blob);
+  },
 
   listApiKeys: (token: string, orgSlug: string) =>
     requestJson<ApiKeySummary[]>(`/api/v1/orgs/${orgSlug}/api-keys`, {}, token),

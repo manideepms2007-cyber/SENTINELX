@@ -72,6 +72,31 @@ export function AssessmentsView({
     );
   }
 
+  function budgetForIntensity(level: 'BASIC' | 'STANDARD' | 'COMPREHENSIVE') {
+    if (level === 'BASIC') return 3500;
+    if (level === 'COMPREHENSIVE') return 1200;
+    return 2000;
+  }
+
+  async function runQaOnAssessment(assessmentKey: string) {
+    setBusy(true);
+    try {
+      const qa = await sentinelApi.executeQa(token, assessmentKey, {
+        p95BudgetMs: budgetForIntensity(intensity),
+        captureScreenshot: true,
+        enableBrowserCapture: true,
+      });
+      onStatus(
+        `Completed Phase 4 QA for ${assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed, ${qa.bugs.length} defect(s) logged`,
+      );
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA execution failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleLaunch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!projectKey || !effectiveAssetId) return;
@@ -83,8 +108,13 @@ export function AssessmentsView({
         fullAssessment,
         categories: fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories,
       });
+      const qa = await sentinelApi.executeQa(token, created.assessmentKey, {
+        p95BudgetMs: budgetForIntensity(intensity),
+        captureScreenshot: true,
+        enableBrowserCapture: true,
+      });
       onStatus(
-        `Queued ${created.mode} assessment ${created.assessmentKey} (${created.categories.length} categories, ${intensity} profile)`,
+        `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)`,
       );
       await onRefresh();
     } catch (err) {
@@ -98,7 +128,14 @@ export function AssessmentsView({
     setBusy(true);
     try {
       const retest = await sentinelApi.retestAssessment(token, assessmentKey);
-      onStatus(`Queued retest ${retest.assessmentKey} (parent ${assessmentKey})`);
+      const qa = await sentinelApi.executeQa(token, retest.assessmentKey, {
+        p95BudgetMs: budgetForIntensity(intensity),
+        captureScreenshot: true,
+        enableBrowserCapture: true,
+      });
+      onStatus(
+        `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed`,
+      );
       await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
@@ -286,9 +323,24 @@ export function AssessmentsView({
                         label={run.status}
                         tone={run.status === 'COMPLETED' ? 'green' : run.status === 'QUEUED' ? 'cyan' : 'red'}
                       />
+                      {typeof run.summary?.qaPassed === 'number' && (
+                        <span className="mt-1 block font-mono text-[10px] text-[#8B98A5]">
+                          {String(run.summary.qaPassed)} pass · {String(run.summary.qaFailed ?? 0)} fail
+                        </span>
+                      )}
                     </td>
                     <td className="py-2.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {canRun && run.status === 'QUEUED' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runQaOnAssessment(run.assessmentKey)}
+                            className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
+                          >
+                            <Play className="h-3 w-3" /> Run QA
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onInspectRun(run.assessmentKey)}

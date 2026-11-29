@@ -48,7 +48,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 3.5 — Multi-Tenant Developer Testing SaaS Foundation)
+## Quick Start (Current Phase: Phase 4 — QA Automation Engine)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
@@ -74,6 +74,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    - Auth Endpoints: `/api/v1/auth/register` *(auto-provisions isolated personal Workspace Org; first instance user bootstraps `ADMINISTRATOR`)*, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/auth/me`
    - Organizations & Scoped CI/CD API Keys: `/api/v1/orgs/**`, `/api/v1/orgs/{slug}/members`, `/api/v1/orgs/{slug}/api-keys` (`X-API-Key: sx_live_*`)
    - Tenant Governance, Self-Service Verification & Unified Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
+   - Phase 4 QA Execution, Evidence & Defects: `/api/v1/assessments/{key}/execute-qa`, `/api/v1/assessments/{key}/qa-results`, `/api/v1/assessments/{key}/screenshots/{fileName}`, `/api/v1/projects/{key}/bugs`, `/api/v1/projects/{key}/bugs/{id}/status`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://127.0.0.1:8000`):**

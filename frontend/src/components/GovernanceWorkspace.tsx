@@ -8,6 +8,7 @@ import {
   type AssetSummary,
   type AuditLogSummary,
   type AuthSession,
+  type BugReportSummary,
   type DatabaseHealthSummary,
   type OrganizationSummary,
   type OrgMemberSummary,
@@ -62,6 +63,7 @@ export function GovernanceWorkspace({
   const [selectedProject, setSelectedProject] = useState('');
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [assessments, setAssessments] = useState<AssessmentSummary[]>([]);
+  const [bugs, setBugs] = useState<BugReportSummary[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeySummary[]>([]);
   const [members, setMembers] = useState<OrgMemberSummary[]>([]);
   const [users, setUsers] = useState<UserSummary[]>([]);
@@ -115,15 +117,18 @@ export function GovernanceWorkspace({
       }
 
       if (effectiveProject) {
-        const [assetList, assessmentList] = await Promise.all([
+        const [assetList, assessmentList, bugList] = await Promise.all([
           sentinelApi.listAssets(token, effectiveProject),
           sentinelApi.listProjectAssessments(token, effectiveProject),
+          sentinelApi.listProjectBugs(token, effectiveProject).catch(() => []),
         ]);
         setAssets(assetList);
         setAssessments(assessmentList);
+        setBugs(bugList);
       } else {
         setAssets([]);
         setAssessments([]);
+        setBugs([]);
       }
 
       if (effectiveSlug && canManageOrg) {
@@ -225,11 +230,13 @@ export function GovernanceWorkspace({
     Promise.all([
       sentinelApi.listAssets(token, selectedProject),
       sentinelApi.listProjectAssessments(token, selectedProject),
+      sentinelApi.listProjectBugs(token, selectedProject).catch(() => []),
     ])
-      .then(([assetList, assessmentList]) => {
+      .then(([assetList, assessmentList, bugList]) => {
         if (!active) return;
         setAssets(assetList);
         setAssessments(assessmentList);
+        setBugs(bugList);
       })
       .catch((err) => {
         if (active && err instanceof ApiClientError) {
@@ -304,6 +311,7 @@ export function GovernanceWorkspace({
           selectedProject={selectedProject}
           assets={assets}
           assessments={assessments}
+          bugs={bugs}
           auditLogs={auditLogs}
           apiKeys={apiKeys}
           modules={modules}
@@ -350,11 +358,15 @@ export function GovernanceWorkspace({
 
       {activeView === 'monitor' && (
         <MonitorView
+          token={token}
           assessments={assessments}
           selectedAssessmentKey={selectedAssessmentKey}
           onSelectAssessmentKey={setSelectedAssessmentKey}
           auditLogs={auditLogs}
+          canRun={canEditScope}
           onRefresh={loadAll}
+          onStatus={handleStatus}
+          onError={handleError}
         />
       )}
 
@@ -370,7 +382,14 @@ export function GovernanceWorkspace({
 
       {activeView === 'findings' && (
         <FindingsView
+          token={token}
+          projectKey={selectedProject}
+          bugs={bugs}
+          canWrite={canEditScope}
           globalSearch={globalSearch}
+          onRefresh={loadAll}
+          onStatus={handleStatus}
+          onError={handleError}
           onTriggerRetestWorkflow={() => setActiveView('assessments')}
         />
       )}

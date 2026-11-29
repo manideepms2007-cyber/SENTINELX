@@ -50,7 +50,7 @@ public class PlatformStatusController {
                 new ModuleDescriptor(
                         "control-plane", "Spring Boot Control Plane", "Backend", "Java 21", "ACTIVE", 1),
                 new ModuleDescriptor(
-                        "qa-engine", "QA Automation Framework", "Quality", "Java 21 / Maven", "INITIALIZED", 4),
+                        "qa-engine", "QA Automation Framework", "Quality", "Java 21 / Playwright", "ACTIVE", 4),
                 new ModuleDescriptor(
                         "security-engine", "Vulnerability & Network Engine",
                         "Cybersecurity", "Python 3.12 / FastAPI", "INITIALIZED", 5),

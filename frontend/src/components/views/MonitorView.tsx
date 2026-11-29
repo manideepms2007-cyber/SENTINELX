@@ -1,26 +1,111 @@
-import { useState } from 'react';
-import { RefreshCw, Terminal } from 'lucide-react';
-import { type AssessmentSummary, type AuditLogSummary } from '../../api/client';
+import { useEffect, useState } from 'react';
+import { Image as ImageIcon, Play, RefreshCw, Terminal, X } from 'lucide-react';
+import {
+  ApiClientError,
+  sentinelApi,
+  type AssessmentSummary,
+  type AuditLogSummary,
+  type QaAssessmentResultResponse,
+} from '../../api/client';
 import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
 
 interface MonitorViewProps {
+  token: string;
   assessments: AssessmentSummary[];
   selectedAssessmentKey: string;
   onSelectAssessmentKey: (key: string) => void;
   auditLogs: AuditLogSummary[];
+  canRun: boolean;
   onRefresh: () => Promise<void>;
+  onStatus: (message: string) => void;
+  onError: (message: string) => void;
 }
 
 export function MonitorView({
+  token,
   assessments,
   selectedAssessmentKey,
   onSelectAssessmentKey,
   auditLogs,
+  canRun,
   onRefresh,
+  onStatus,
+  onError,
 }: MonitorViewProps) {
   const [logFilter, setLogFilter] = useState('');
+  const [qaResult, setQaResult] = useState<QaAssessmentResultResponse | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
+  const [previewLabel, setPreviewLabel] = useState<string>('');
+
   const activeRun =
     assessments.find((a) => a.assessmentKey === selectedAssessmentKey) ?? assessments[0];
+  const activeQaResult =
+    activeRun && qaResult?.assessment.assessmentKey === activeRun.assessmentKey ? qaResult : null;
+
+  useEffect(() => {
+    if (!activeRun) {
+      return;
+    }
+    let active = true;
+    sentinelApi
+      .getQaResults(token, activeRun.assessmentKey)
+      .then((res) => {
+        if (active) {
+          setQaResult(res);
+        }
+      })
+      .catch(() => {
+        // Keep panel gracefully empty until QA run executes.
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeRun, token]);
+
+  useEffect(() => {
+    return () => {
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+      }
+    };
+  }, [previewObjectUrl]);
+
+  async function handleRunQa() {
+    if (!activeRun) return;
+    setBusy(true);
+    try {
+      const res = await sentinelApi.executeQa(token, activeRun.assessmentKey, {
+        p95BudgetMs: 2000,
+        captureScreenshot: true,
+        enableBrowserCapture: true,
+      });
+      setQaResult(res);
+      onStatus(
+        `QA run completed for ${activeRun.assessmentKey}: ${res.passedCount} passed, ${res.failedCount} failed`,
+      );
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA run failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleOpenScreenshot(url: string, label: string) {
+    try {
+      if (previewObjectUrl) {
+        URL.revokeObjectURL(previewObjectUrl);
+      }
+      const blobUrl = await sentinelApi.fetchAuthenticatedBlobUrl(token, url);
+      setPreviewObjectUrl(blobUrl);
+      setPreviewLabel(label);
+    } catch (err) {
+      onError(
+        err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Unable to load screenshot',
+      );
+    }
+  }
 
   const matchingLogs = auditLogs.filter((entry) => {
     if (logFilter.trim()) {
@@ -46,23 +131,35 @@ export function MonitorView({
             Live Assessment Monitor
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Inspect orchestration state, planned engines, and audit events. Streaming execution
-            workers connect in Phases 4–7 &amp; 10–11.
+            Inspect Phase 4 QA execution results, screenshots, latencies, and audit telemetry.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void onRefresh()}
-          className="inline-flex items-center gap-1.5 rounded border border-[#2B3746] bg-[#151B22] px-3 py-1.5 text-xs text-[#CBD5E1] hover:border-[#A3E635]"
-        >
-          <RefreshCw className="h-3.5 w-3.5 text-[#A3E635]" /> Poll Control Plane State
-        </button>
+        <div className="flex items-center gap-2">
+          {canRun && activeRun && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRunQa()}
+              className="inline-flex items-center gap-1.5 rounded bg-[#A3E635] px-3 py-1.5 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {busy ? 'Running QA...' : 'Run QA Engine'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void onRefresh()}
+            className="inline-flex items-center gap-1.5 rounded border border-[#2B3746] bg-[#151B22] px-3 py-1.5 text-xs text-[#CBD5E1] hover:border-[#A3E635]"
+          >
+            <RefreshCw className="h-3.5 w-3.5 text-[#A3E635]" /> Poll Control Plane State
+          </button>
+        </div>
       </div>
 
       {!activeRun ? (
         <EmptyState
           title="No assessment run selected"
-          description="Queue an assessment in Assessment Center to inspect its orchestration telemetry."
+          description="Queue an assessment in Assessment Center to inspect its Phase 4 QA execution telemetry."
         />
       ) : (
         <>
@@ -72,26 +169,154 @@ export function MonitorView({
               <p className="mt-1 font-mono text-sm font-semibold text-[#A3E635]">
                 {activeRun.assessmentKey}
               </p>
-            </div>
-            <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
-              <p className="text-[10px] uppercase text-[#6E7B88]">Target &amp; Mode</p>
-              <p className="mt-1 truncate text-xs font-semibold text-[#E6EDF3]">
+              <p className="mt-0.5 truncate text-[11px] text-[#8B98A5]">
                 {activeRun.assetName} ({activeRun.mode})
               </p>
             </div>
             <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
               <p className="text-[10px] uppercase text-[#6E7B88]">State (Redis/Postgres)</p>
               <div className="mt-1">
-                <StatusBadge label={activeRun.status} tone="cyan" />
+                <StatusBadge
+                  label={activeRun.status}
+                  tone={activeRun.status === 'COMPLETED' ? 'green' : 'cyan'}
+                />
               </div>
+              <p className="mt-1 font-mono text-[10px] text-[#8B98A5]">
+                {activeRun.categories.length} categories configured
+              </p>
             </div>
             <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
-              <p className="text-[10px] uppercase text-[#6E7B88]">Suites Queued</p>
+              <p className="text-[10px] uppercase text-[#6E7B88]">QA Execution Checks</p>
               <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
-                {activeRun.categories.length} Categories
+                {activeQaResult
+                  ? `${activeQaResult.passedCount} Pass / ${activeQaResult.failedCount} Fail`
+                  : 'Pending Run'}
+              </p>
+              <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                {activeQaResult
+                  ? `${activeQaResult.bugs.length} defect(s) logged`
+                  : 'Trigger Run QA Engine'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
+              <p className="text-[10px] uppercase text-[#6E7B88]">Latency &amp; A11y Score</p>
+              <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
+                {activeQaResult
+                  ? `${activeQaResult.p95LatencyMs}ms p95 · ${activeQaResult.accessibilityScore}/100`
+                  : '—'}
+              </p>
+              <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                {activeQaResult ? `Total ${activeQaResult.totalDurationMs}ms` : 'Phase 4 telemetry'}
               </p>
             </div>
           </div>
+
+          <Panel
+            title="Executed QA Checks & Screenshot Evidence"
+            subtitle={`Persisted test_executions for ${activeRun.assessmentKey}`}
+          >
+            {!activeQaResult || activeQaResult.executions.length === 0 ? (
+              <EmptyState
+                title="No QA test executions recorded yet"
+                description="Click Run QA Engine above to execute HTTP, DOM, Performance, Accessibility, and Compatibility probes."
+              />
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
+                      <th className="py-2 pr-3">Case Key</th>
+                      <th className="py-2 pr-3">Suite</th>
+                      <th className="py-2 pr-3">Check Title</th>
+                      <th className="py-2 pr-3">Client / Runner</th>
+                      <th className="py-2 pr-3">Duration</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 text-right">Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1F2833]">
+                    {activeQaResult.executions.map((exec) => (
+                      <tr key={exec.id} className="hover:bg-[#10151B]">
+                        <td className="py-2 pr-3 font-mono font-semibold text-[#A3E635]">
+                          {exec.caseKey}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <StatusBadge label={exec.suiteType} tone="violet" />
+                        </td>
+                        <td className="py-2 pr-3">
+                          <span className="text-[#E6EDF3]">{exec.title}</span>
+                          {exec.failureReason && (
+                            <span className="mt-0.5 block font-mono text-[10px] text-rose-300">
+                              {exec.failureReason}
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-[#9FB0C0]">
+                          {exec.browserOrClient ?? 'QA_RUNNER'}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[#CBD5E1]">{exec.durationMs}ms</td>
+                        <td className="py-2 pr-3">
+                          <StatusBadge
+                            label={exec.status}
+                            tone={
+                              exec.status === 'PASSED'
+                                ? 'green'
+                                : exec.status === 'SKIPPED'
+                                  ? 'neutral'
+                                  : 'red'
+                            }
+                          />
+                        </td>
+                        <td className="py-2 text-right">
+                          {exec.screenshotUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleOpenScreenshot(
+                                  exec.screenshotUrl as string,
+                                  `${activeRun.assessmentKey} · ${exec.caseKey}`,
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
+                            >
+                              <ImageIcon className="h-3 w-3 text-[#A3E635]" /> Screenshot
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+
+          {previewObjectUrl && (
+            <Panel
+              title={`Captured Screenshot Evidence — ${previewLabel}`}
+              subtitle="Authenticated PNG artifact streamed from SentinelX evidence store"
+              actions={
+                <button
+                  type="button"
+                  onClick={() => {
+                    URL.revokeObjectURL(previewObjectUrl);
+                    setPreviewObjectUrl(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1]"
+                >
+                  <X className="h-3 w-3" /> Close
+                </button>
+              }
+            >
+              <img
+                src={previewObjectUrl}
+                alt={`Screenshot for ${previewLabel}`}
+                className="max-h-[420px] w-auto rounded border border-[#2B3746] bg-[#0A0D10]"
+              />
+            </Panel>
+          )}
 
           <div className="grid gap-4 lg:grid-cols-2">
             <Panel
@@ -152,7 +377,7 @@ export function MonitorView({
                             `[${l.createdAt}] ${l.outcome.padEnd(7)} ${l.action} resource=${l.resourceType}:${l.resourceId ?? '-'} corr=${l.correlationId ?? 'none'}`,
                         )
                         .join('\n')
-                    : `[INFO] Assessment ${activeRun.assessmentKey} state=${activeRun.status}. Waiting for Phase 4-7 worker execution.`
+                    : `[INFO] Assessment ${activeRun.assessmentKey} state=${activeRun.status}.`
                 }
               />
             </Panel>
