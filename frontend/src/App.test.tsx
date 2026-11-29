@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 
-describe('SentinelX BlackBox-Style Security & QA Platform', () => {
+describe('SentinelX Enterprise Security & QA Platform', () => {
   beforeEach(() => {
     vi.stubGlobal(
       'fetch',
@@ -20,12 +20,12 @@ describe('SentinelX BlackBox-Style Security & QA Platform', () => {
     expect(await screen.findByText(/Control Plane: OFFLINE/i)).toBeInTheDocument();
   });
 
-  it('signs into BlackBox sidebar shell and orchestrates targets, assessments, retest, playground, and API keys', async () => {
+  it('signs into SentinelX sidebar shell and orchestrates targets, assessments, retest, playground, and API keys', async () => {
     let currentAssets = [
       {
         id: 101,
         projectKey: 'JUICE_SHOP',
-        name: 'ShopSphere Web',
+        name: 'SentinelX Demo Web',
         assetType: 'WEB_APP',
         baseUrlOrHost: 'http://localhost:3001',
         authorized: false,
@@ -33,7 +33,7 @@ describe('SentinelX BlackBox-Style Security & QA Platform', () => {
         authorizedByUsername: null as string | null,
         authorizedAt: null as string | null,
         criticality: 'HIGH',
-        repositoryUrl: 'https://github.com/sentinelx/shopsphere',
+        repositoryUrl: 'https://github.com/sentinelx/demo-target',
         verificationMethod: 'ADMIN_APPROVAL',
         verificationToken: null as string | null,
         verifiedAt: null as string | null,
@@ -223,9 +223,9 @@ describe('SentinelX BlackBox-Style Security & QA Platform', () => {
           organizationSlug: 'ws-secadmin',
           projectKey: 'JUICE_SHOP',
           assetId: 101,
-          assetName: 'ShopSphere Web',
+          assetName: 'SentinelX Demo Web',
           targetUrl: 'http://localhost:3001',
-          repositoryUrl: 'https://github.com/sentinelx/shopsphere',
+          repositoryUrl: 'https://github.com/sentinelx/demo-target',
           mode: 'FULL',
           categories: [
             'FUNCTIONAL_QA',

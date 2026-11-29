@@ -210,7 +210,6 @@ public class ProjectGovernanceService {
         }
 
         AssetEntity saved = assetRepository.saveAndFlush(asset);
-        syncAssetGraphQuietly(project, saved);
         auditService.record(
                 actor, actor.getUsername(), "ASSET_REGISTER", "ASSET", String.valueOf(saved.getId()),
                 "SUCCESS", ipAddress, Map.of(
@@ -218,6 +217,7 @@ public class ProjectGovernanceService {
                         "target", normalizedTarget,
                         "verificationMethod", method,
                         "authorized", false));
+        syncAssetGraphQuietly(project, saved);
         return toAssetSummary(saved);
     }
 
@@ -305,15 +305,14 @@ public class ProjectGovernanceService {
         asset.setAuthorizedAt(now);
 
         AssetEntity saved = assetRepository.saveAndFlush(asset);
-        refreshAllowlistCache(project);
-        syncAssetGraphQuietly(project, saved);
-
         auditService.record(
                 actor, actor.getUsername(), "ASSET_SELF_VERIFIED", "ASSET", String.valueOf(saved.getId()),
                 "SUCCESS", ipAddress, Map.of(
                         "projectKey", project.getProjectKey(),
                         "verificationMethod", saved.getVerificationMethod(),
                         "authorizationRef", shortRef));
+        refreshAllowlistCache(project);
+        syncAssetGraphQuietly(project, saved);
         return toAssetSummary(saved);
     }
 
@@ -336,13 +335,12 @@ public class ProjectGovernanceService {
         asset.setAuthorizedAt(Instant.now());
 
         AssetEntity saved = assetRepository.saveAndFlush(asset);
-        refreshAllowlistCache(project);
-        syncAssetGraphQuietly(project, saved);
-
         auditService.record(
                 approver, approver.getUsername(), "ASSET_AUTHORIZED", "ASSET", String.valueOf(saved.getId()),
                 "SUCCESS", ipAddress, Map.of("projectKey", project.getProjectKey(),
                         "target", saved.getBaseUrlOrHost(), "authorizationRef", ref));
+        refreshAllowlistCache(project);
+        syncAssetGraphQuietly(project, saved);
         return toAssetSummary(saved);
     }
 
@@ -364,13 +362,12 @@ public class ProjectGovernanceService {
         asset.setVerifiedAt(null);
 
         AssetEntity saved = assetRepository.saveAndFlush(asset);
-        refreshAllowlistCache(project);
-        syncAssetGraphQuietly(project, saved);
-
         auditService.record(
                 actor, actor.getUsername(), "ASSET_AUTHORIZATION_REVOKED", "ASSET", String.valueOf(saved.getId()),
                 "SUCCESS", ipAddress, Map.of("projectKey", project.getProjectKey(),
                         "target", saved.getBaseUrlOrHost()));
+        refreshAllowlistCache(project);
+        syncAssetGraphQuietly(project, saved);
         return toAssetSummary(saved);
     }
 

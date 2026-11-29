@@ -111,7 +111,7 @@ class Phase35MultiTenantIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "ShopSphere App",
+                                    "name", "SentinelX Demo App",
                                     "environment", "STAGING"))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.organizationSlug").value(orgSlugA));
@@ -121,10 +121,10 @@ class Phase35MultiTenantIntegrationTest {
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + tokenA)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
-                                    "name", "ShopSphere Web",
+                                    "name", "SentinelX Demo Web",
                                     "assetType", "WEB_APP",
                                     "baseUrlOrHost", "http://localhost:3001",
-                                    "repositoryUrl", "https://github.com/sentinelx/shopsphere",
+                                    "repositoryUrl", "https://github.com/sentinelx/demo-target",
                                     "criticality", "HIGH"))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.authorized").value(false))

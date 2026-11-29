@@ -283,7 +283,7 @@ export function TargetsView({
                   required
                   value={wizName}
                   onChange={(e) => setWizName(e.target.value)}
-                  placeholder="ShopSphere Staging AI"
+                  placeholder="SentinelX Staging App"
                   className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
                 />
               </label>

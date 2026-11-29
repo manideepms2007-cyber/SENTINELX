@@ -167,7 +167,7 @@ export function AppShell({
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-bold tracking-tight text-[#F8FAFC]">SENTINELX</span>
                 <span className="rounded border border-[#2B3746] bg-[#151B22] px-1 py-0.2 font-mono text-[9px] text-[#A3E635]">
-                  BB
+                  CORE
                 </span>
               </div>
               <p className="truncate text-[10px] text-[#6E7B88]">Security &amp; QA Workbench</p>

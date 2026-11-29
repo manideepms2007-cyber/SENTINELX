@@ -6,18 +6,18 @@ spring:
     name: sentinelx-backend
 
   datasource:
-    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:sentinelx}?tcpKeepAlive=true&connectTimeout=10&socketTimeout=30
+    url: jdbc:postgresql://${POSTGRES_HOST:127.0.0.1}:${POSTGRES_PORT:5432}/${POSTGRES_DB:sentinelx}?tcpKeepAlive=true&connectTimeout=15&socketTimeout=120
     username: ${POSTGRES_USER:sentinelx_app}
     password: ${POSTGRES_PASSWORD:sentinelx_dev_pass}
     driver-class-name: org.postgresql.Driver
     hikari:
       maximum-pool-size: 10
-      minimum-idle: 2
+      minimum-idle: 0
       connection-timeout: 15000
       validation-timeout: 3000
-      keepalive-time: 30000
-      idle-timeout: 60000
-      max-lifetime: 180000
+      keepalive-time: 0
+      idle-timeout: 15000
+      max-lifetime: 45000
 
   jpa:
     open-in-view: false
@@ -56,8 +56,8 @@ spring:
       password: ${NEO4J_PASSWORD:sentinelx_neo4j_pass}
     pool:
       connection-acquisition-timeout: 10s
-      max-connection-lifetime: 3m
-      idle-time-before-connection-test: 30s
+      max-connection-lifetime: 45s
+      idle-time-before-connection-test: 10s
 
 management:
   endpoints:
