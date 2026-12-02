@@ -5,7 +5,11 @@ import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
@@ -62,6 +66,7 @@ public class QaProbeExecutor {
             @Value("${sentinelx.qa.screenshot-dir:reports/qa/screenshots}") String screenshotRootDir) {
         this.screenshotRootDir = Path.of(screenshotRootDir).toAbsolutePath().normalize();
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -358,24 +363,112 @@ public class QaProbeExecutor {
 
     private HttpSample fetchOnce(String targetUrl) {
         long startNanos = System.nanoTime();
+        URI targetUri;
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(targetUrl))
-                    .GET()
-                    .timeout(Duration.ofSeconds(6))
-                    .header("User-Agent", "SentinelX-ControlPlane-QA/1.0")
-                    .build();
-            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
-            long ms = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            String body = new String(resp.body(), StandardCharsets.UTF_8);
-            return new HttpSample(resp.statusCode(), ms, body, resp.headers(), null);
-        } catch (IOException | InterruptedException | IllegalArgumentException ex) {
+            targetUri = URI.create(targetUrl);
+        } catch (IllegalArgumentException ex) {
+            return errorSample(startNanos, ex);
+        }
+
+        try {
+            return sendHttpGet(targetUri, startNanos);
+        } catch (ConnectException connectEx) {
+            Optional<HttpSample> fallback = tryAlternateResolvedAddresses(targetUri, startNanos);
+            if (fallback.isPresent()) {
+                return fallback.get();
+            }
+            return errorSample(startNanos, connectEx);
+        } catch (IOException | InterruptedException ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
-            long ms = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            return new HttpSample(0, ms, "", HttpHeaders.of(Collections.emptyMap(), (a, b) -> true),
-                    "HTTP probe error: " + ex.getMessage());
+            return errorSample(startNanos, ex);
         }
+    }
+
+    private HttpSample sendHttpGet(URI targetUri, long startNanos) throws IOException, InterruptedException {
+        HttpRequest req = HttpRequest.newBuilder(targetUri)
+                .GET()
+                .timeout(Duration.ofSeconds(6))
+                .header("User-Agent", "SentinelX-ControlPlane-QA/1.0")
+                .build();
+        HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+        long ms = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        String body = new String(resp.body(), StandardCharsets.UTF_8);
+        return new HttpSample(resp.statusCode(), ms, body, resp.headers(), null);
+    }
+
+    private Optional<HttpSample> tryAlternateResolvedAddresses(URI targetUri, long startNanos) {
+        String host = targetUri.getHost();
+        if (host == null || host.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            InetAddress[] resolved = InetAddress.getAllByName(host);
+            if (resolved.length <= 1) {
+                return Optional.empty();
+            }
+            boolean primaryLoopback = resolved[0].isLoopbackAddress();
+            boolean primarySiteLocal = resolved[0].isSiteLocalAddress();
+            for (int i = 1; i < resolved.length; i++) {
+                InetAddress candidate = resolved[i];
+                if (candidate.isLinkLocalAddress()
+                        || candidate.isAnyLocalAddress()
+                        || candidate.isMulticastAddress()) {
+                    continue;
+                }
+                if (candidate.isLoopbackAddress() && !primaryLoopback) {
+                    continue;
+                }
+                if (candidate.isSiteLocalAddress() && !primaryLoopback && !primarySiteLocal) {
+                    continue;
+                }
+                String hostAddr = stripIpv6Zone(candidate.getHostAddress());
+                String hostToken = candidate instanceof Inet6Address ? "[" + hostAddr + "]" : hostAddr;
+                URI altUri = new URI(
+                        targetUri.getScheme(),
+                        targetUri.getUserInfo(),
+                        hostToken,
+                        targetUri.getPort(),
+                        targetUri.getPath(),
+                        targetUri.getQuery(),
+                        targetUri.getFragment());
+                try {
+                    return Optional.of(sendHttpGet(altUri, startNanos));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return Optional.empty();
+                } catch (IOException ignored) {
+                    // Try remaining resolved addresses before failing closed.
+                }
+            }
+        } catch (IOException | URISyntaxException ignored) {
+            return Optional.empty();
+        }
+        return Optional.empty();
+    }
+
+    private static String stripIpv6Zone(String address) {
+        int zoneIdx = address.indexOf('%');
+        return zoneIdx >= 0 ? address.substring(0, zoneIdx) : address;
+    }
+
+    private static HttpSample errorSample(long startNanos, Throwable ex) {
+        long ms = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        return new HttpSample(0, ms, "", HttpHeaders.of(Collections.emptyMap(), (a, b) -> true),
+                "HTTP probe error: " + describeThrowable(ex));
+    }
+
+    private static String describeThrowable(Throwable ex) {
+        String msg = ex.getMessage();
+        if (msg != null && !msg.isBlank()) {
+            return msg;
+        }
+        Throwable cause = ex.getCause();
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isBlank()) {
+            return ex.getClass().getSimpleName() + ": " + cause.getMessage();
+        }
+        return ex.getClass().getSimpleName();
     }
 
     private static String describeHttpFailure(HttpSample sample) {

@@ -76,8 +76,8 @@ export function FindingsView({
     setBusy(true);
     try {
       await sentinelApi.updateBugStatus(token, projectKey, bug.id, nextStatus);
-      onStatus(`Updated defect ${bug.bugKey} status to ${nextStatus}`);
       await onRefresh();
+      onStatus(`Updated defect ${bug.bugKey} status to ${nextStatus}`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Update failed');
     } finally {

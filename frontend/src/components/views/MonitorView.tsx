@@ -81,10 +81,10 @@ export function MonitorView({
         enableBrowserCapture: true,
       });
       setQaResult(res);
+      await onRefresh();
       onStatus(
         `QA run completed for ${activeRun.assessmentKey}: ${res.passedCount} passed, ${res.failedCount} failed`,
       );
-      await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA run failed');
     } finally {

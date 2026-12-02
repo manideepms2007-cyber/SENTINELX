@@ -181,7 +181,8 @@ export interface PlatformModuleDescriptor {
   id: string;
   name: string;
   domain: string;
-  stack: string;
+  runtime?: string;
+  stack?: string;
   status: string;
   targetPhase: number;
 }
@@ -267,7 +268,16 @@ async function requestJson<T>(
     headers,
   });
 
-  const payload = (await response.json()) as ApiEnvelope<T>;
+  let payload: ApiEnvelope<T>;
+  try {
+    payload = (await response.json()) as ApiEnvelope<T>;
+  } catch {
+    throw new ApiClientError(
+      response.status,
+      'INVALID_RESPONSE',
+      `Control Plane returned non-JSON response (HTTP ${response.status})`,
+    );
+  }
   if (!response.ok || !payload.success || payload.data === undefined) {
     throw new ApiClientError(
       response.status,

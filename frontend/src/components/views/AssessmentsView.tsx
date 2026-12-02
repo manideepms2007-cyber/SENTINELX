@@ -86,10 +86,10 @@ export function AssessmentsView({
         captureScreenshot: true,
         enableBrowserCapture: true,
       });
+      await onRefresh();
       onStatus(
         `Completed Phase 4 QA for ${assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed, ${qa.bugs.length} defect(s) logged`,
       );
-      await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA execution failed');
     } finally {
@@ -113,10 +113,10 @@ export function AssessmentsView({
         captureScreenshot: true,
         enableBrowserCapture: true,
       });
+      await onRefresh();
       onStatus(
         `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)`,
       );
-      await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Launch failed');
     } finally {
@@ -133,10 +133,10 @@ export function AssessmentsView({
         captureScreenshot: true,
         enableBrowserCapture: true,
       });
+      await onRefresh();
       onStatus(
         `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed`,
       );
-      await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
     } finally {

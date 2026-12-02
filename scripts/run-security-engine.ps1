@@ -15,22 +15,9 @@ param(
 
 $ErrorActionPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$envPath = Join-Path $repoRoot ".env"
-$envExamplePath = Join-Path $repoRoot ".env.example"
-
-if (-not (Test-Path $envPath)) {
-    if (Test-Path $envExamplePath) {
-        Copy-Item -Path $envExamplePath -Destination $envPath
-        Write-Host "[INFO] .env was missing; copied .env.example to .env." -ForegroundColor Yellow
-    }
-}
-
-if (Test-Path $envPath) {
-    Get-Content $envPath | ForEach-Object {
-        if ($_ -match '^\s*([^#][^=]+)=(.*)$') {
-            [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), "Process")
-        }
-    }
+. (Join-Path $PSScriptRoot "load-env.ps1")
+if (-not $script:SentinelXEnvReady) {
+    exit 1
 }
 
 function Resolve-FallbackPython312 {

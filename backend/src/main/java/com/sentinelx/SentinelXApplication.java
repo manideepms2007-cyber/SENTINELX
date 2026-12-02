@@ -15,6 +15,7 @@ public class SentinelXApplication {
 
     public static void main(String[] args) {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+        System.setProperty("com.zaxxer.hikari.aliveBypassWindowMs", "-1");
         SpringApplication.run(SentinelXApplication.class, args);
     }
 }

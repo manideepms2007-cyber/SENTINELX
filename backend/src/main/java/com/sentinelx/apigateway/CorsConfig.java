@@ -15,7 +15,8 @@ public class CorsConfig implements WebMvcConfigurer {
     private final String[] allowedOrigins;
 
     public CorsConfig(
-            @Value("${sentinelx.security.cors-allowed-origins:http://localhost:5173}") String origins) {
+            @Value("${sentinelx.security.cors-allowed-origins:http://localhost:5173,http://127.0.0.1:5173}")
+            String origins) {
         this.allowedOrigins = Arrays.stream(origins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())

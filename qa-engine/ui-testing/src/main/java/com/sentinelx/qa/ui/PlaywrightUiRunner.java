@@ -47,6 +47,7 @@ public final class PlaywrightUiRunner {
         this.config = Objects.requireNonNull(config, "config must not be null");
         this.scopeValidator = Objects.requireNonNull(scopeValidator, "scopeValidator must not be null");
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -183,6 +184,12 @@ public final class PlaywrightUiRunner {
                 Thread.currentThread().interrupt();
             }
             long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            String detail = ex.getMessage();
+            if (detail == null || detail.isBlank()) {
+                detail = ex.getCause() != null && ex.getCause().getMessage() != null
+                        ? ex.getClass().getSimpleName() + ": " + ex.getCause().getMessage()
+                        : ex.getClass().getSimpleName();
+            }
             return new UiProbeResult(
                     targetUrl,
                     "HTTP_DOM_FALLBACK",
@@ -195,7 +202,7 @@ public final class PlaywrightUiRunner {
                     null,
                     AccessibilityAnalyzer.analyze("", null),
                     List.of(),
-                    "UI inspection failed: " + ex.getMessage());
+                    "UI inspection failed: " + detail);
         }
     }
 
