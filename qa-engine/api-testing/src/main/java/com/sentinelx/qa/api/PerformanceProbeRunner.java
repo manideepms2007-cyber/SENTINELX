@@ -1,6 +1,7 @@
 package com.sentinelx.qa.api;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -22,6 +23,7 @@ public final class PerformanceProbeRunner {
     public PerformanceProbeRunner(TargetScopeGuard scopeGuard) {
         this.scopeGuard = Objects.requireNonNull(scopeGuard, "scopeGuard must not be null");
         this.httpClient = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(5))
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
@@ -37,19 +39,41 @@ public final class PerformanceProbeRunner {
         List<Long> timings = new ArrayList<>(effectiveSamples);
         int failures = 0;
 
-        HttpRequest request = HttpRequest.newBuilder(URI.create(targetUrl))
-                .GET()
-                .timeout(Duration.ofSeconds(10))
-                .header("User-Agent", "SentinelX-QA-Performance/1.0")
-                .build();
+        URI primaryUri = URI.create(targetUrl);
+        URI effectiveUri = primaryUri;
 
         for (int i = 0; i < effectiveSamples; i++) {
             long startNanos = System.nanoTime();
             try {
-                HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+                HttpResponse<byte[]> response = sendSample(effectiveUri);
                 long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
                 timings.add(elapsedMs);
                 if (response.statusCode() >= 500) {
+                    failures++;
+                }
+            } catch (ConnectException connectEx) {
+                URI resolved = null;
+                HttpResponse<byte[]> altResponse = null;
+                for (URI candidate : ScopedHttpAddressResolver.resolveAlternateUris(primaryUri)) {
+                    try {
+                        altResponse = sendSample(candidate);
+                        resolved = candidate;
+                        break;
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    } catch (IOException ignored) {
+                        // Try next alternate resolved address.
+                    }
+                }
+                long elapsedMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+                timings.add(elapsedMs);
+                if (altResponse != null) {
+                    effectiveUri = resolved;
+                    if (altResponse.statusCode() >= 500) {
+                        failures++;
+                    }
+                } else {
                     failures++;
                 }
             } catch (IOException | InterruptedException ex) {
@@ -86,5 +110,14 @@ public final class PerformanceProbeRunner {
                 passed,
                 effectiveBudget,
                 failureReason);
+    }
+
+    private HttpResponse<byte[]> sendSample(URI uri) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .GET()
+                .timeout(Duration.ofSeconds(10))
+                .header("User-Agent", "SentinelX-QA-Performance/1.0")
+                .build();
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 }

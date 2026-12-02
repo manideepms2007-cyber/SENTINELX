@@ -69,7 +69,7 @@ class QaProbeExecutorUnitTest {
                     false,
                     null);
 
-            assertEquals(8, outcome.passedCount());
+            assertEquals(7, outcome.passedCount());
             assertEquals(0, outcome.failedCount());
             assertEquals(100, outcome.accessibilityScore());
             assertTrue(outcome.defects().isEmpty());

@@ -37,6 +37,13 @@ public final class AccessibilityAnalyzer {
     }
 
     public static AccessibilityAuditResult analyze(String html, String pageTitleOverride) {
+        return analyze(html, pageTitleOverride, List.of());
+    }
+
+    public static AccessibilityAuditResult analyze(
+            String html,
+            String pageTitleOverride,
+            List<String> extraCompatibilityFindings) {
         String source = html == null ? "" : html;
         String lower = source.toLowerCase(Locale.ROOT);
 
@@ -72,7 +79,7 @@ public final class AccessibilityAnalyzer {
                 hasMatchingFor = Pattern.compile("<label\\b[^>]*\\bfor\\s*=\\s*['\"]" + idVal + "['\"]",
                         Pattern.CASE_INSENSITIVE).matcher(source).find();
             }
-            if (!hasAria && !hasMatchingFor) {
+            if (!hasAria && !hasMatchingFor && !isEnclosedInLabelTag(lower, inputMatcher.start())) {
                 unlabeledInputs++;
             }
         }
@@ -107,6 +114,13 @@ public final class AccessibilityAnalyzer {
         if (!hasViewport) {
             compatFindings.add("Missing <meta name=\"viewport\"> tag for responsive mobile rendering");
         }
+        if (extraCompatibilityFindings != null) {
+            for (String extra : extraCompatibilityFindings) {
+                if (extra != null && !extra.isBlank()) {
+                    compatFindings.add(extra);
+                }
+            }
+        }
 
         return new AccessibilityAuditResult(
                 Math.max(0, score),
@@ -120,6 +134,15 @@ public final class AccessibilityAnalyzer {
                 unlabeledInputs,
                 List.copyOf(a11yFindings),
                 List.copyOf(compatFindings));
+    }
+
+    private static boolean isEnclosedInLabelTag(String lowerHtml, int elementIndex) {
+        int lastOpen = lowerHtml.lastIndexOf("<label", elementIndex);
+        if (lastOpen < 0) {
+            return false;
+        }
+        int lastClose = lowerHtml.lastIndexOf("</label>", elementIndex);
+        return lastClose < lastOpen;
     }
 
     private static boolean hasNonEmptyTitle(String source, String titleOverride) {

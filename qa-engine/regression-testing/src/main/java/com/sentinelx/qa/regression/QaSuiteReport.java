@@ -15,4 +15,8 @@ public record QaSuiteReport(
         int accessibilityScore,
         List<QaExecutedCheck> checks,
         List<QaDefectFinding> defects) {
+
+    public int skippedCount() {
+        return (int) checks.stream().filter(c -> "SKIPPED".equals(c.status())).count();
+    }
 }

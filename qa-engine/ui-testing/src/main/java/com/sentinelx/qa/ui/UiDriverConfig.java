@@ -9,10 +9,19 @@ public record UiDriverConfig(
         String browser,
         boolean headless,
         String baseUrl,
-        Duration defaultTimeout) {
+        Duration defaultTimeout,
+        boolean enableBrowserCapture) {
+
+    public UiDriverConfig(
+            String browser,
+            boolean headless,
+            String baseUrl,
+            Duration defaultTimeout) {
+        this(browser, headless, baseUrl, defaultTimeout, true);
+    }
 
     public static UiDriverConfig defaultLocalConfig() {
-        return new UiDriverConfig("chrome", true, "http://localhost:5173", Duration.ofSeconds(10));
+        return new UiDriverConfig("chrome", true, "http://localhost:5173", Duration.ofSeconds(10), true);
     }
 }
 

@@ -6,12 +6,19 @@ import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
+import com.microsoft.playwright.Route;
+import com.microsoft.playwright.options.LoadState;
 import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.net.ConnectException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -59,6 +66,13 @@ public final class PlaywrightUiRunner {
     public UiProbeResult inspect(String targetUrl, Path screenshotOutputFile) {
         scopeValidator.accept(targetUrl);
         long startNanos = System.nanoTime();
+        if (!config.enableBrowserCapture()) {
+            return runHttpDomFallback(
+                    targetUrl,
+                    screenshotOutputFile,
+                    startNanos,
+                    "Browser capture disabled; executed HTTP/1.1 DOM inspection");
+        }
         try {
             return runWithPlaywright(targetUrl, screenshotOutputFile, startNanos);
         } catch (RuntimeException ex) {
@@ -93,7 +107,14 @@ public final class PlaywrightUiRunner {
                             scopeValidator.accept(reqUrl);
                             route.resume();
                         } catch (RuntimeException ex) {
-                            route.abort();
+                            String rtype = route.request().resourceType();
+                            if ("stylesheet".equals(rtype) || "font".equals(rtype) || "image".equals(rtype)) {
+                                // Fulfill benign static subresources locally with 204 so zero external packets leave host
+                                // and Chromium does not log spurious ERR_FAILED console noise.
+                                route.fulfill(new Route.FulfillOptions().setStatus(204).setBody(""));
+                            } else {
+                                route.abort();
+                            }
                         }
                     } else {
                         route.resume();
@@ -102,10 +123,22 @@ public final class PlaywrightUiRunner {
 
                 Response navResponse = page.navigate(targetUrl);
                 int status = navResponse == null ? 0 : navResponse.status();
+                try {
+                    page.waitForLoadState(LoadState.DOMCONTENTLOADED);
+                    page.waitForFunction(
+                            "() => Boolean(document.body && (document.body.innerText.trim().length > 0"
+                                    + " || document.querySelectorAll('a,button,input,h1').length > 0))",
+                            null,
+                            new Page.WaitForFunctionOptions().setTimeout(2_000));
+                } catch (RuntimeException ignored) {
+                    // Static or empty harness pages may not hydrate body text dynamically.
+                }
+
+                List<String> viewportIssues = checkResponsiveViewports(page);
                 String title = page.title();
                 String html = page.content();
                 int interactiveCount = countInteractive(html);
-                AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyze(html, title);
+                AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyze(html, title, viewportIssues);
 
                 String savedPath = null;
                 if (screenshotOutputFile != null) {
@@ -134,18 +167,36 @@ public final class PlaywrightUiRunner {
         }
     }
 
+    private static List<String> checkResponsiveViewports(Page page) {
+        List<String> issues = new ArrayList<>();
+        try {
+            if (hasHorizontalOverflow(page)) {
+                issues.add("Desktop viewport (1440px) has horizontal layout overflow");
+            }
+            page.setViewportSize(390, 844);
+            if (hasHorizontalOverflow(page)) {
+                issues.add("Mobile viewport (390px) has horizontal layout overflow");
+            }
+            page.setViewportSize(1440, 900);
+        } catch (RuntimeException ignored) {
+            // Keep audit resilient if target closes mid-evaluation.
+        }
+        return issues;
+    }
+
+    private static boolean hasHorizontalOverflow(Page page) {
+        Object result = page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth + 2");
+        return Boolean.TRUE.equals(result);
+    }
+
     private UiProbeResult runHttpDomFallback(
             String targetUrl,
             Path screenshotOutputFile,
             long startNanos,
             String playwrightNote) {
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(targetUrl))
-                    .GET()
-                    .timeout(config.defaultTimeout())
-                    .header("User-Agent", "SentinelX-QA-UI-Probe/1.0")
-                    .build();
-            HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<byte[]> response = sendWithDualStackFallback(URI.create(targetUrl));
             int status = response.statusCode();
             String html = new String(response.body(), StandardCharsets.UTF_8);
             String title = extractTitle(html);
@@ -204,6 +255,70 @@ public final class PlaywrightUiRunner {
                     List.of(),
                     "UI inspection failed: " + detail);
         }
+    }
+
+    private HttpResponse<byte[]> sendWithDualStackFallback(URI targetUri)
+            throws IOException, InterruptedException {
+        try {
+            return sendHttpGet(targetUri);
+        } catch (ConnectException primaryEx) {
+            String host = targetUri.getHost();
+            if (host == null || host.isBlank()) {
+                throw primaryEx;
+            }
+            try {
+                InetAddress[] resolved = InetAddress.getAllByName(host);
+                if (resolved.length > 1) {
+                    boolean primaryLoopback = resolved[0].isLoopbackAddress();
+                    boolean primarySiteLocal = resolved[0].isSiteLocalAddress();
+                    for (int i = 1; i < resolved.length; i++) {
+                        InetAddress candidate = resolved[i];
+                        if (candidate.isLinkLocalAddress()
+                                || candidate.isAnyLocalAddress()
+                                || candidate.isMulticastAddress()) {
+                            continue;
+                        }
+                        if (candidate.isLoopbackAddress() && !primaryLoopback) {
+                            continue;
+                        }
+                        if (candidate.isSiteLocalAddress() && !primaryLoopback && !primarySiteLocal) {
+                            continue;
+                        }
+                        String hostAddr = candidate.getHostAddress();
+                        int zoneIdx = hostAddr.indexOf('%');
+                        if (zoneIdx >= 0) {
+                            hostAddr = hostAddr.substring(0, zoneIdx);
+                        }
+                        String token = candidate instanceof Inet6Address ? "[" + hostAddr + "]" : hostAddr;
+                        URI altUri = new URI(
+                                targetUri.getScheme(),
+                                targetUri.getUserInfo(),
+                                token,
+                                targetUri.getPort(),
+                                targetUri.getPath(),
+                                targetUri.getQuery(),
+                                targetUri.getFragment());
+                        try {
+                            return sendHttpGet(altUri);
+                        } catch (IOException ignored) {
+                            // Try next resolved address.
+                        }
+                    }
+                }
+            } catch (UnknownHostException | URISyntaxException ignored) {
+                // Propagate primary connection failure cleanly.
+            }
+            throw primaryEx;
+        }
+    }
+
+    private HttpResponse<byte[]> sendHttpGet(URI uri) throws IOException, InterruptedException {
+        HttpRequest request = HttpRequest.newBuilder(uri)
+                .GET()
+                .timeout(config.defaultTimeout())
+                .header("User-Agent", "SentinelX-QA-UI-Probe/1.0")
+                .build();
+        return httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
     }
 
     private static int countInteractive(String html) {

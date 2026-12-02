@@ -200,20 +200,37 @@ public class QaAutomationService {
                 executionsByCase.put(check.caseKey(), testExecutionRepository.saveAndFlush(exec));
             }
 
+            Map<String, BugReportEntity> activeBugsByKey = new LinkedHashMap<>();
+            for (BugReportEntity existing : bugReportRepository.findByProjectIdOrderByCreatedAtDesc(project.getId())) {
+                if (!"OPEN".equals(existing.getStatus()) && !"IN_PROGRESS".equals(existing.getStatus())) {
+                    continue;
+                }
+                String existingCaseKey = existing.getTestExecution() != null
+                        && existing.getTestExecution().getTestCase() != null
+                        ? existing.getTestExecution().getTestCase().getCaseKey()
+                        : "";
+                activeBugsByKey.putIfAbsent(existingCaseKey + "\n" + existing.getTitle(), existing);
+            }
+
             for (DetectedDefect defect : outcome.defects()) {
-                BugReportEntity bug = new BugReportEntity();
-                bug.setProject(project);
+                String normalizedTitle = truncate(defect.title(), 195);
+                String dedupeKey = (defect.caseKey() == null ? "" : defect.caseKey()) + "\n" + normalizedTitle;
+                BugReportEntity bug = activeBugsByKey.get(dedupeKey);
+                if (bug == null) {
+                    bug = new BugReportEntity();
+                    bug.setProject(project);
+                    bug.setBugKey("BUG-" + UUID.randomUUID().toString()
+                            .replace("-", "")
+                            .substring(0, 8)
+                            .toUpperCase(Locale.ROOT));
+                    bug.setStatus("OPEN");
+                }
                 bug.setTestExecution(executionsByCase.get(defect.caseKey()));
-                bug.setBugKey("BUG-" + UUID.randomUUID().toString()
-                        .replace("-", "")
-                        .substring(0, 8)
-                        .toUpperCase(Locale.ROOT));
-                bug.setTitle(truncate(defect.title(), 195));
+                bug.setTitle(normalizedTitle);
                 bug.setDescription(defect.description());
                 bug.setSeverity(defect.severity());
-                bug.setStatus("OPEN");
                 bug.setReportedBy(actor);
-                bugReportRepository.saveAndFlush(bug);
+                activeBugsByKey.put(dedupeKey, bugReportRepository.saveAndFlush(bug));
             }
 
             Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());

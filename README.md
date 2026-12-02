@@ -105,8 +105,9 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 
 5. **Run All Automated Tests, Linters & Static Checks:**
    ```powershell
+   mvn test checkstyle:check                          # Builds reactor (qa-engine + backend)
+   mvn -f qa-engine/pom.xml test checkstyle:check install -DskipTests=false
    mvn -f backend/pom.xml test checkstyle:check
-   mvn -f qa-engine/pom.xml test checkstyle:check
    uv run --no-sync python -m pytest -v
    uv run --no-sync python -m ruff check .
    npm.cmd --prefix frontend test

@@ -31,7 +31,35 @@ public final class QaAssessmentCoordinator {
      */
     public QaSuiteReport execute(QaCategoryRunSpec spec) {
         Objects.requireNonNull(spec, "spec must not be null");
-        context.scopeGuard().assertAuthorized(spec.targetUrl());
+        String targetUrl = spec.targetUrl();
+        boolean hasHttpTarget = targetUrl != null
+                && (targetUrl.toLowerCase(Locale.ROOT).startsWith("http://")
+                || targetUrl.toLowerCase(Locale.ROOT).startsWith("https://"));
+
+        if ("WHITE_BOX".equalsIgnoreCase(spec.mode()) || !hasHttpTarget) {
+            List<QaExecutedCheck> whiteBoxChecks = List.of(new QaExecutedCheck(
+                    "QA-SCOPE-INFO",
+                    "White-box repository checks scheduled for Phase 5 SAST/SCA worker",
+                    "SECURITY_QA",
+                    "P2",
+                    "SKIPPED",
+                    1L,
+                    "CONTROL_PLANE",
+                    null,
+                    null));
+            return new QaSuiteReport(
+                    spec.assessmentKey(),
+                    targetUrl,
+                    0,
+                    0,
+                    1L,
+                    0L,
+                    100,
+                    whiteBoxChecks,
+                    List.of());
+        }
+
+        context.scopeGuard().assertAuthorized(targetUrl);
 
         Set<String> categories = normalizeCategories(spec.categories());
         List<QaExecutedCheck> checks = new ArrayList<>();
@@ -43,13 +71,13 @@ public final class QaAssessmentCoordinator {
 
         UiProbeResult uiProbe = null;
         if (needsUiOrDom(categories)) {
-            Path shotPath = spec.screenshotDirectory() != null
+            Path shotPath = spec.captureScreenshot() && spec.screenshotDirectory() != null
                     ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-ui.png")
                     : null;
             PlaywrightUiRunner uiRunner = new PlaywrightUiRunner(
                     context.uiConfig(),
                     context.scopeGuard()::assertAuthorized);
-            uiProbe = uiRunner.inspect(spec.targetUrl(), shotPath);
+            uiProbe = uiRunner.inspect(targetUrl, shotPath);
             accessibilityScore = uiProbe.accessibilityAudit().score();
         }
 
@@ -68,7 +96,7 @@ public final class QaAssessmentCoordinator {
                         uiProbe.screenshotPath()));
                 if (!uiProbe.passed()) {
                     defects.add(new QaDefectFinding(
-                            "UI functional probe failed on " + spec.targetUrl(),
+                            "UI functional probe failed on " + targetUrl,
                             "Engine " + uiProbe.browserEngine() + " reported: " + uiProbe.failureReason(),
                             "HIGH",
                             "UI_TESTING",
@@ -79,10 +107,12 @@ public final class QaAssessmentCoordinator {
 
         if (categories.contains("ACCESSIBILITY_TESTING") && uiProbe != null) {
             AccessibilityAuditResult a11y = uiProbe.accessibilityAudit();
-            boolean a11yPassed = a11y.score() >= 80;
-            String reason = a11y.accessibilityFindings().isEmpty()
-                    ? null
-                    : String.join("; ", a11y.accessibilityFindings());
+            boolean a11yPassed = uiProbe.httpStatus() > 0 && a11y.score() >= 80;
+            String reason = uiProbe.httpStatus() <= 0
+                    ? uiProbe.failureReason()
+                    : (a11y.accessibilityFindings().isEmpty()
+                            ? null
+                            : String.join("; ", a11y.accessibilityFindings()));
             checks.add(new QaExecutedCheck(
                     "QA-A11Y-01",
                     "WCAG accessibility landmarks, labels, and alt text check",
@@ -93,7 +123,7 @@ public final class QaAssessmentCoordinator {
                     uiProbe.browserEngine(),
                     reason,
                     uiProbe.screenshotPath()));
-            if (!a11yPassed) {
+            if (!a11yPassed && uiProbe.httpStatus() > 0) {
                 defects.add(new QaDefectFinding(
                         "Accessibility score " + a11y.score() + "/100 below threshold (80)",
                         reason == null ? "Accessibility audit detected WCAG compliance gaps" : reason,
@@ -111,7 +141,7 @@ public final class QaAssessmentCoordinator {
                     : (compatIssues.isEmpty() ? null : String.join("; ", compatIssues));
             checks.add(new QaExecutedCheck(
                     "QA-COMPAT-01",
-                    "Cross-browser DOCTYPE and responsive viewport compatibility check",
+                    "Cross-browser DOCTYPE, viewport, and responsive overflow check",
                     "UI",
                     "P2",
                     compatPassed ? "PASSED" : "FAILED",
@@ -119,7 +149,7 @@ public final class QaAssessmentCoordinator {
                     uiProbe.browserEngine(),
                     reason,
                     uiProbe.screenshotPath()));
-            if (!compatPassed) {
+            if (!compatPassed && uiProbe.passed()) {
                 defects.add(new QaDefectFinding(
                         "Browser compatibility metadata check failed",
                         reason == null ? "Missing HTML5 DOCTYPE or viewport meta tag" : reason,
@@ -129,9 +159,15 @@ public final class QaAssessmentCoordinator {
             }
         }
 
-        if (categories.contains("API_TESTING")) {
+        boolean needsConfigHeaders = categories.contains("CONFIGURATION_TESTING")
+                || categories.contains("SECURITY_TESTING");
+        ApiProbeResult apiResult = null;
+        if (categories.contains("API_TESTING") || needsConfigHeaders) {
             RestAssuredApiRunner apiRunner = new RestAssuredApiRunner(context.scopeGuard());
-            ApiProbeResult apiResult = apiRunner.probeEndpoint(spec.targetUrl(), "GET");
+            apiResult = apiRunner.probeEndpoint(targetUrl, "GET");
+        }
+
+        if (categories.contains("API_TESTING") && apiResult != null) {
             checks.add(new QaExecutedCheck(
                     "QA-API-01",
                     "REST Assured HTTP GET endpoint contract & status check",
@@ -145,17 +181,65 @@ public final class QaAssessmentCoordinator {
             if (!apiResult.passed()) {
                 defects.add(new QaDefectFinding(
                         "API probe failed with HTTP " + apiResult.statusCode(),
-                        "REST Assured probe against " + spec.targetUrl() + " failed: " + apiResult.failureReason(),
+                        "REST Assured probe against " + targetUrl + " failed: " + apiResult.failureReason(),
                         apiResult.statusCode() >= 500 || apiResult.statusCode() == 0 ? "CRITICAL" : "HIGH",
                         "API_TESTING",
                         "QA-API-01"));
             }
         }
 
+        if (needsConfigHeaders && apiResult != null) {
+            List<String> missingHeaders = new ArrayList<>();
+            if (!apiResult.responseHeaders().containsKey("x-content-type-options")) {
+                missingHeaders.add("X-Content-Type-Options");
+            }
+            if (!apiResult.responseHeaders().containsKey("x-frame-options")
+                    && !apiResult.responseHeaders().containsKey("content-security-policy")) {
+                missingHeaders.add("X-Frame-Options/CSP");
+            }
+            boolean hdrOk = apiResult.statusCode() > 0 && missingHeaders.isEmpty();
+            String hdrReason = apiResult.statusCode() <= 0
+                    ? apiResult.failureReason()
+                    : (missingHeaders.isEmpty()
+                            ? null
+                            : "Missing hardening header(s): " + String.join(", ", missingHeaders));
+            checks.add(new QaExecutedCheck(
+                    "QA-CFG-01",
+                    "Baseline HTTP hardening header inspection (passive configuration check)",
+                    "SECURITY_QA",
+                    "P2",
+                    hdrOk ? "PASSED" : "FAILED",
+                    apiResult.durationMs(),
+                    "HEADER_INSPECTOR",
+                    hdrReason,
+                    null));
+            if (!hdrOk && apiResult.statusCode() > 0) {
+                defects.add(new QaDefectFinding(
+                        "Missing baseline HTTP security headers",
+                        hdrReason,
+                        "LOW",
+                        "CONFIGURATION_TESTING",
+                        "QA-CFG-01"));
+            }
+        }
+
+        if (categories.contains("DEPENDENCY_TESTING")) {
+            checks.add(new QaExecutedCheck(
+                    "QA-SCA-INFO",
+                    "Dependency SCA scan reserved for Phase 5 Trivy/Semgrep worker",
+                    "SECURITY_QA",
+                    "P2",
+                    "SKIPPED",
+                    1L,
+                    "CONTROL_PLANE",
+                    null,
+                    null));
+        }
+
         if (categories.contains("PERFORMANCE_TESTING")) {
             PerformanceProbeRunner perfRunner = new PerformanceProbeRunner(context.scopeGuard());
             long budget = spec.p95LatencyBudgetMs() > 0 ? spec.p95LatencyBudgetMs() : 2_000L;
-            PerformanceMetrics metrics = perfRunner.measure(spec.targetUrl(), 3, budget);
+            PerformanceMetrics metrics = perfRunner.measure(targetUrl, 3, budget);
             p95Ms = metrics.p95Ms();
             checks.add(new QaExecutedCheck(
                     "QA-PERF-01",
@@ -178,9 +262,18 @@ public final class QaAssessmentCoordinator {
         }
 
         if (categories.contains("REGRESSION_TESTING")) {
-            long failedSoFar = checks.stream().filter(c -> !"PASSED".equals(c.status())).count();
+            long failedSoFar = checks.stream()
+                    .filter(c -> "FAILED".equals(c.status()) || "ERROR".equals(c.status()))
+                    .count();
             boolean regPassed = failedSoFar == 0;
-            String regReason = regPassed ? null : failedSoFar + " prerequisite QA probe(s) failed during regression run";
+            String regReason;
+            if (regPassed) {
+                regReason = spec.parentAssessmentKey() != null
+                        ? "Retest verified clean vs " + spec.parentAssessmentKey()
+                        : null;
+            } else {
+                regReason = failedSoFar + " prerequisite QA probe(s) failed during regression run";
+            }
             checks.add(new QaExecutedCheck(
                     "QA-REG-01",
                     "Regression verification gate across executed UI/API checks",
@@ -194,11 +287,13 @@ public final class QaAssessmentCoordinator {
         }
 
         int passedCount = (int) checks.stream().filter(c -> "PASSED".equals(c.status())).count();
-        int failedCount = checks.size() - passedCount;
+        int failedCount = (int) checks.stream()
+                .filter(c -> "FAILED".equals(c.status()) || "ERROR".equals(c.status()))
+                .count();
         long totalDuration = Math.max(1L, System.currentTimeMillis() - startMs);
         return new QaSuiteReport(
                 spec.assessmentKey(),
-                spec.targetUrl(),
+                targetUrl,
                 passedCount,
                 failedCount,
                 totalDuration,
