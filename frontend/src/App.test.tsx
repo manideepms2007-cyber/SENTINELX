@@ -354,6 +354,109 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.includes('/execute-security') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assessment: currentAssessments[0],
+                scans: [
+                  {
+                    id: 701,
+                    projectKey: 'JUICE_SHOP',
+                    assetId: 101,
+                    assetName: 'SentinelX Demo Web',
+                    assessmentKey: 'ASM-DEMO001',
+                    scanType: 'SAST',
+                    scannerName: 'SEMGREP',
+                    profile: 'SAFE',
+                    status: 'COMPLETED',
+                    rawEvidenceDocId: 'mongo-doc-701',
+                    triggeredByUsername: 'secadmin',
+                    startedAt: '2026-11-29T00:00:00Z',
+                    completedAt: '2026-11-29T00:00:01Z',
+                    createdAt: '2026-11-29T00:00:00Z',
+                  },
+                ],
+                vulnerabilities: [
+                  {
+                    id: 601,
+                    projectKey: 'JUICE_SHOP',
+                    assetId: 101,
+                    scanId: 701,
+                    assessmentKey: 'ASM-DEMO001',
+                    fingerprint: 'semgrep:demo-001',
+                    scannerName: 'SEMGREP',
+                    ruleId: 'python.lang.security.audit.eval-exec-detected',
+                    title: 'Dangerous dynamic code execution via eval()',
+                    description: 'Unsafe eval() sink detected',
+                    cweId: 'CWE-95',
+                    owaspCategory: 'A03:2021-Injection',
+                    severity: 'HIGH',
+                    cvssScore: 8.1,
+                    status: 'OPEN',
+                    filePath: 'src/app.py',
+                    lineNumber: 5,
+                    packagePurl: null,
+                    fixedVersion: null,
+                    codeSnippet: "eval('1+1')",
+                    remediation: 'Use ast.literal_eval()',
+                    humanVerified: false,
+                    detectedAt: '2026-11-29T00:00:01Z',
+                    updatedAt: '2026-11-29T00:00:01Z',
+                  },
+                ],
+                sastCount: 1,
+                scaCount: 0,
+                secretsCount: 0,
+                totalDependencies: 0,
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/api/v1/projects/JUICE_SHOP/vulnerabilities') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 601,
+                  projectKey: 'JUICE_SHOP',
+                  assetId: 101,
+                  scanId: 701,
+                  assessmentKey: 'ASM-DEMO001',
+                  fingerprint: 'semgrep:demo-001',
+                  scannerName: 'SEMGREP',
+                  ruleId: 'python.lang.security.audit.eval-exec-detected',
+                  title: 'Dangerous dynamic code execution via eval()',
+                  description: 'Unsafe eval() sink detected',
+                  cweId: 'CWE-95',
+                  owaspCategory: 'A03:2021-Injection',
+                  severity: 'HIGH',
+                  cvssScore: 8.1,
+                  status: 'OPEN',
+                  filePath: 'src/app.py',
+                  lineNumber: 5,
+                  packagePurl: null,
+                  fixedVersion: null,
+                  codeSnippet: "eval('1+1')",
+                  remediation: 'Use ast.literal_eval()',
+                  humanVerified: false,
+                  detectedAt: '2026-11-29T00:00:01Z',
+                  updatedAt: '2026-11-29T00:00:01Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.endsWith('/api/v1/orgs/ws-secadmin/api-keys') && method === 'POST') {
         return Promise.resolve(
           new Response(
@@ -413,9 +516,11 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
     expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
 
-    // 4. Inspect persisted Phase 4 QA defect + sample findings + Attack Playground
+    // 4. Inspect persisted Phase 4 QA defect + Phase 5 vulnerability + sample findings + Attack Playground
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
     expect((await screen.findAllByText(/BUG-PHASE401/i)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /Security Vulnerabilities/i }));
+    expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
     expect(await screen.findByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).toBeInTheDocument();
 

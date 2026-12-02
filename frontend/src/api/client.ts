@@ -195,6 +195,76 @@ export interface DatabaseHealthSummary {
 }
 
 export type BugStatus = 'OPEN' | 'IN_PROGRESS' | 'VERIFIED' | 'CLOSED';
+export type VulnerabilityStatus =
+  | 'OPEN'
+  | 'TRIAGED'
+  | 'IN_PROGRESS'
+  | 'RESOLVED'
+  | 'FALSE_POSITIVE'
+  | 'ACCEPTED_RISK';
+
+export interface ScanSummary {
+  id: number;
+  projectKey: string;
+  assetId: number;
+  assetName: string;
+  assessmentKey: string | null;
+  scanType: string;
+  scannerName: string;
+  profile: string;
+  status: string;
+  rawEvidenceDocId: string | null;
+  triggeredByUsername: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface VulnerabilitySummary {
+  id: number;
+  projectKey: string;
+  assetId: number;
+  scanId: number | null;
+  assessmentKey: string | null;
+  fingerprint: string;
+  scannerName: string | null;
+  ruleId: string | null;
+  title: string;
+  description: string;
+  cweId: string | null;
+  owaspCategory: string | null;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'INFO';
+  cvssScore: number;
+  status: VulnerabilityStatus;
+  filePath: string | null;
+  lineNumber: number | null;
+  packagePurl: string | null;
+  fixedVersion: string | null;
+  codeSnippet: string | null;
+  remediation: string | null;
+  humanVerified: boolean;
+  detectedAt: string;
+  updatedAt: string;
+}
+
+export interface SecurityScanResultResponse {
+  assessment: AssessmentSummary;
+  scans: ScanSummary[];
+  vulnerabilities: VulnerabilitySummary[];
+  sastCount: number;
+  scaCount: number;
+  secretsCount: number;
+  totalDependencies: number;
+}
+
+export interface ScannerRawEvidenceResponse {
+  scanId: number;
+  scannerName: string;
+  schemaVersion: string;
+  payloadSha256: string;
+  collectedAt: string;
+  rawPayload: Record<string, unknown>;
+}
 
 export interface TestExecutionSummary {
   id: number;
@@ -504,6 +574,46 @@ export const sentinelApi = {
       { method: 'PATCH', body: JSON.stringify({ status }) },
       token,
     ),
+
+  executeSecurity: (
+    token: string,
+    assessmentKey: string,
+    payload: { profile?: 'SAFE' | 'STANDARD' | 'PASSIVE'; scanners?: string[] } = {},
+  ) =>
+    requestJson<SecurityScanResultResponse>(
+      `/api/v1/assessments/${assessmentKey}/execute-security`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  getSecurityResults: (token: string, assessmentKey: string) =>
+    requestJson<SecurityScanResultResponse>(
+      `/api/v1/assessments/${assessmentKey}/security-results`,
+      {},
+      token,
+    ),
+
+  listProjectScans: (token: string, projectKey: string) =>
+    requestJson<ScanSummary[]>(`/api/v1/projects/${projectKey}/scans`, {}, token),
+
+  listProjectVulnerabilities: (token: string, projectKey: string) =>
+    requestJson<VulnerabilitySummary[]>(`/api/v1/projects/${projectKey}/vulnerabilities`, {}, token),
+
+  updateVulnerabilityStatus: (
+    token: string,
+    projectKey: string,
+    vulnerabilityId: number,
+    status: VulnerabilityStatus,
+    humanVerified?: boolean,
+  ) =>
+    requestJson<VulnerabilitySummary>(
+      `/api/v1/projects/${projectKey}/vulnerabilities/${vulnerabilityId}/status`,
+      { method: 'PATCH', body: JSON.stringify({ status, humanVerified }) },
+      token,
+    ),
+
+  getScanRawEvidence: (token: string, scanId: number) =>
+    requestJson<ScannerRawEvidenceResponse>(`/api/v1/scans/${scanId}/raw-evidence`, {}, token),
 
   fetchAuthenticatedBlobUrl: async (token: string, relativePath: string): Promise<string> => {
     const response = await fetch(`${API_BASE}${relativePath}`, {

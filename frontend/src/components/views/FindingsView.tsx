@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Bot, Bug, CheckCircle2, Download, RefreshCw } from 'lucide-react';
+import { Bot, Bug, CheckCircle2, Download, FileCode2, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   ApiClientError,
   sentinelApi,
   type BugReportSummary,
   type BugStatus,
+  type VulnerabilityStatus,
+  type VulnerabilitySummary,
 } from '../../api/client';
 import { PREVIEW_SAMPLE_FINDINGS, type SampleFindingItem } from '../../data/platformCatalog';
 import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
@@ -13,6 +15,7 @@ interface FindingsViewProps {
   token: string;
   projectKey: string;
   bugs: BugReportSummary[];
+  vulnerabilities?: VulnerabilitySummary[];
   canWrite: boolean;
   globalSearch: string;
   onRefresh: () => Promise<void>;
@@ -25,6 +28,7 @@ export function FindingsView({
   token,
   projectKey,
   bugs,
+  vulnerabilities = [],
   canWrite,
   globalSearch,
   onRefresh,
@@ -33,11 +37,16 @@ export function FindingsView({
   onTriggerRetestWorkflow,
 }: FindingsViewProps) {
   const [showSamplePreview, setShowSamplePreview] = useState(false);
+  const [tabOverride, setTabOverride] = useState<'bugs' | 'vulns' | null>(null);
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [selectedBugId, setSelectedBugId] = useState<number | null>(null);
+  const [selectedVulnId, setSelectedVulnId] = useState<number | null>(null);
   const [sampleItems, setSampleItems] = useState<SampleFindingItem[]>(PREVIEW_SAMPLE_FINDINGS);
   const [selectedSampleId, setSelectedSampleId] = useState(PREVIEW_SAMPLE_FINDINGS[0].id);
   const [busy, setBusy] = useState(false);
+
+  const activeTab =
+    tabOverride ?? (bugs.length === 0 && vulnerabilities.length > 0 ? 'vulns' : 'bugs');
 
   const filteredBugs = bugs.filter((bug) => {
     if (severityFilter !== 'ALL' && bug.severity !== severityFilter) return false;
@@ -52,8 +61,24 @@ export function FindingsView({
     return true;
   });
 
+  const filteredVulns = vulnerabilities.filter((vuln) => {
+    if (severityFilter !== 'ALL' && vuln.severity !== severityFilter) return false;
+    if (globalSearch.trim()) {
+      const q = globalSearch.trim().toLowerCase();
+      return (
+        vuln.title.toLowerCase().includes(q) ||
+        (vuln.scannerName ?? '').toLowerCase().includes(q) ||
+        (vuln.ruleId ?? '').toLowerCase().includes(q) ||
+        (vuln.filePath ?? '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
   const activeBug =
     filteredBugs.find((b) => b.id === selectedBugId) ?? filteredBugs[0] ?? null;
+  const activeVuln =
+    filteredVulns.find((v) => v.id === selectedVulnId) ?? filteredVulns[0] ?? null;
 
   const visibleSamples = (showSamplePreview ? sampleItems : []).filter((item) => {
     if (severityFilter !== 'ALL' && item.severity !== severityFilter) return false;
@@ -85,13 +110,32 @@ export function FindingsView({
     }
   }
 
+  async function handleVulnStatusUpdate(vuln: VulnerabilitySummary, nextStatus: VulnerabilityStatus) {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      await sentinelApi.updateVulnerabilityStatus(token, projectKey, vuln.id, nextStatus, true);
+      await onRefresh();
+      onStatus(`Updated vulnerability ${vuln.ruleId ?? vuln.id} status to ${nextStatus}`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Update failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function exportBugsJson() {
-    const payload = showSamplePreview && filteredBugs.length === 0 ? visibleSamples : filteredBugs;
+    const payload =
+      showSamplePreview && filteredBugs.length === 0 && filteredVulns.length === 0
+        ? visibleSamples
+        : activeTab === 'vulns'
+          ? filteredVulns
+          : filteredBugs;
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `sentinelx-${projectKey || 'workspace'}-defects.json`;
+    link.download = `sentinelx-${projectKey || 'workspace'}-${activeTab}.json`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -109,12 +153,42 @@ export function FindingsView({
             Defects &amp; Findings Workbench
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Review persisted Phase 4 QA defects from PostgreSQL <code>bug_reports</code>, triage
-            fixes, and trigger re-verification runs.
+            Review persisted Phase 4 QA defects (<code>bug_reports</code>) and Phase 5 SAST, SCA,
+            and Secret findings (<code>vulnerabilities</code>).
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded border border-[#1F2833] bg-[#0A0D10] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setTabOverride('bugs');
+                setShowSamplePreview(false);
+              }}
+              className={`rounded px-2.5 py-1 font-medium ${
+                activeTab === 'bugs' && !showSamplePreview
+                  ? 'bg-[#1B232D] text-[#A3E635]'
+                  : 'text-[#8B98A5] hover:text-[#E6EDF3]'
+              }`}
+            >
+              QA Defects ({filteredBugs.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTabOverride('vulns');
+                setShowSamplePreview(false);
+              }}
+              className={`rounded px-2.5 py-1 font-medium ${
+                activeTab === 'vulns' && !showSamplePreview
+                  ? 'bg-[#1B232D] text-[#A3E635]'
+                  : 'text-[#8B98A5] hover:text-[#E6EDF3]'
+              }`}
+            >
+              Security Vulnerabilities ({filteredVulns.length})
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setShowSamplePreview((prev) => !prev)}
@@ -126,7 +200,7 @@ export function FindingsView({
           >
             {showSamplePreview ? 'Hide Sample Findings UI' : 'Preview Sample Findings UI'}
           </button>
-          {(filteredBugs.length > 0 || visibleSamples.length > 0) && (
+          {(filteredBugs.length > 0 || filteredVulns.length > 0 || visibleSamples.length > 0) && (
             <button
               type="button"
               onClick={exportBugsJson}
@@ -138,13 +212,173 @@ export function FindingsView({
         </div>
       </div>
 
-      {filteredBugs.length === 0 && !showSamplePreview ? (
+      {!showSamplePreview && activeTab === 'bugs' && filteredBugs.length === 0 && (
         <EmptyState
           title="0 persisted QA defects in project"
-          description="Execute a Phase 4 QA assessment in Assessment Center or Live Monitor to detect functional, accessibility, compatibility, or latency defects."
+          description="Execute a Phase 4 QA assessment in Assessment Center or Live Monitor, or switch to Security Vulnerabilities above."
         />
-      ) : (
-        !showSamplePreview && (
+      )}
+
+      {!showSamplePreview && activeTab === 'vulns' && filteredVulns.length === 0 && (
+        <EmptyState
+          title="0 persisted security vulnerabilities in project"
+          description="Run a Phase 5 White-box or Full assessment on a target with repositoryUrl to inspect Semgrep SAST, Trivy SCA, and Gitleaks findings."
+        />
+      )}
+
+      {!showSamplePreview && activeTab === 'vulns' && filteredVulns.length > 0 && (
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Panel
+            title={`Persisted SAST / SCA / Secret Findings (${filteredVulns.length})`}
+            subtitle={`PostgreSQL vulnerabilities for ${projectKey || 'project'}`}
+            className="lg:col-span-5"
+            actions={
+              <select
+                aria-label="Filter vulnerabilities by severity"
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value)}
+                className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[10px] text-[#E6EDF3]"
+              >
+                <option value="ALL">ALL SEVERITIES</option>
+                <option value="CRITICAL">CRITICAL</option>
+                <option value="HIGH">HIGH</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="LOW">LOW</option>
+              </select>
+            }
+          >
+            <div className="space-y-2">
+              {filteredVulns.map((vuln) => (
+                <button
+                  key={vuln.id}
+                  type="button"
+                  onClick={() => setSelectedVulnId(vuln.id)}
+                  className={`w-full rounded border p-3 text-left text-xs ${
+                    activeVuln?.id === vuln.id
+                      ? 'border-[#A3E635]/60 bg-[#1B232D]'
+                      : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] text-[#A3E635]">
+                      {vuln.scannerName ?? 'SCANNER'} · CVSS {vuln.cvssScore}
+                    </span>
+                    <div className="flex gap-1">
+                      <StatusBadge
+                        label={vuln.severity}
+                        tone={
+                          vuln.severity === 'CRITICAL' || vuln.severity === 'HIGH' ? 'red' : 'amber'
+                        }
+                      />
+                      <StatusBadge
+                        label={vuln.status}
+                        tone={vuln.status === 'RESOLVED' ? 'green' : 'cyan'}
+                      />
+                    </div>
+                  </div>
+                  <p className="mt-1.5 font-medium text-[#F8FAFC]">{vuln.title}</p>
+                  <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
+                    {vuln.filePath ? `${vuln.filePath}:${vuln.lineNumber ?? 1}` : vuln.fingerprint}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </Panel>
+
+          {activeVuln && (
+            <Panel
+              title={activeVuln.title}
+              subtitle={`${activeVuln.scannerName ?? 'SECURITY'} · ${activeVuln.ruleId ?? activeVuln.fingerprint} · CVSS ${activeVuln.cvssScore}`}
+              className="lg:col-span-7"
+              actions={
+                <div className="flex flex-wrap gap-1.5">
+                  {canWrite && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'TRIAGED')}
+                        className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
+                      >
+                        Triage
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'RESOLVED')}
+                        className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
+                      >
+                        <CheckCircle2 className="h-3 w-3" /> Resolve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'FALSE_POSITIVE')}
+                        className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-[#9FB0C0]"
+                      >
+                        False Positive
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onTriggerRetestWorkflow}
+                    className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
+                  >
+                    <RefreshCw className="h-3 w-3" /> Retest
+                  </button>
+                </div>
+              }
+            >
+              <div className="space-y-3 text-xs">
+                <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+                  <div className="flex items-center gap-2 text-[10px] uppercase text-[#6E7B88]">
+                    <ShieldAlert className="h-3.5 w-3.5 text-[#A3E635]" /> Security Advisory Details
+                  </div>
+                  <p className="mt-2 whitespace-pre-wrap text-[#CBD5E1]">{activeVuln.description}</p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                    <span className="text-[#6E7B88]">Location / PURL</span>
+                    <p className="mt-1 break-all text-[#F8FAFC]">
+                      {activeVuln.packagePurl ??
+                        (activeVuln.filePath
+                          ? `${activeVuln.filePath}:${activeVuln.lineNumber ?? 1}`
+                          : '—')}
+                    </p>
+                  </div>
+                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                    <span className="text-[#6E7B88]">CWE / OWASP</span>
+                    <p className="mt-1 text-[#F8FAFC]">
+                      {activeVuln.cweId ?? '—'} · {activeVuln.owaspCategory ?? '—'}
+                    </p>
+                  </div>
+                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                    <span className="text-[#6E7B88]">Fix Target</span>
+                    <p className="mt-1 text-[#F8FAFC]">{activeVuln.fixedVersion ?? 'Code Fix'}</p>
+                  </div>
+                </div>
+                {activeVuln.codeSnippet && (
+                  <CodeViewer
+                    title={`snippet://${activeVuln.filePath ?? 'source'}:${activeVuln.lineNumber ?? 1}`}
+                    code={activeVuln.codeSnippet}
+                  />
+                )}
+                {activeVuln.remediation && (
+                  <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-3">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                      <FileCode2 className="h-3.5 w-3.5" /> Recommended Fix
+                    </div>
+                    <p className="mt-1 text-[#CBD5E1]">{activeVuln.remediation}</p>
+                  </div>
+                )}
+              </div>
+            </Panel>
+          )}
+        </div>
+      )}
+
+      {!showSamplePreview && activeTab === 'bugs' && filteredBugs.length > 0 && (
           <div className="grid gap-4 lg:grid-cols-12">
             <Panel
               title={`Persisted QA Defects (${filteredBugs.length})`}
@@ -263,7 +497,6 @@ export function FindingsView({
               </Panel>
             )}
           </div>
-        )
       )}
 
       {showSamplePreview && (

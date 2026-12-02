@@ -14,8 +14,10 @@ import {
   type OrgMemberSummary,
   type PlatformModuleDescriptor,
   type ProjectSummary,
+  type ScanSummary,
   type SystemStatusSummary,
   type UserSummary,
+  type VulnerabilitySummary,
 } from '../api/client';
 import { type NavViewId } from '../data/platformCatalog';
 import { AppShell } from './layout/AppShell';
@@ -64,6 +66,8 @@ export function GovernanceWorkspace({
   const [assets, setAssets] = useState<AssetSummary[]>([]);
   const [assessments, setAssessments] = useState<AssessmentSummary[]>([]);
   const [bugs, setBugs] = useState<BugReportSummary[]>([]);
+  const [scans, setScans] = useState<ScanSummary[]>([]);
+  const [vulnerabilities, setVulnerabilities] = useState<VulnerabilitySummary[]>([]);
   const [apiKeys, setApiKeys] = useState<ApiKeySummary[]>([]);
   const [members, setMembers] = useState<OrgMemberSummary[]>([]);
   const [users, setUsers] = useState<UserSummary[]>([]);
@@ -132,6 +136,12 @@ export function GovernanceWorkspace({
       const preBugsPromise = selectedProject
         ? sentinelApi.listProjectBugs(token, selectedProject).catch(() => [])
         : Promise.resolve<BugReportSummary[]>([]);
+      const preScansPromise = selectedProject
+        ? sentinelApi.listProjectScans(token, selectedProject).catch(() => [])
+        : Promise.resolve<ScanSummary[]>([]);
+      const preVulnsPromise = selectedProject
+        ? sentinelApi.listProjectVulnerabilities(token, selectedProject).catch(() => [])
+        : Promise.resolve<VulnerabilitySummary[]>([]);
 
       const [
         orgList,
@@ -143,6 +153,8 @@ export function GovernanceWorkspace({
         preAssets,
         preAssessments,
         preBugs,
+        preScans,
+        preVulns,
       ] = await Promise.all([
         orgListPromise,
         projPromise,
@@ -153,6 +165,8 @@ export function GovernanceWorkspace({
         preAssetsPromise,
         preAssessmentsPromise,
         preBugsPromise,
+        preScansPromise,
+        preVulnsPromise,
       ]);
 
       setOrgs(orgList);
@@ -173,10 +187,14 @@ export function GovernanceWorkspace({
         setAssets([]);
         setAssessments([]);
         setBugs([]);
+        setScans([]);
+        setVulnerabilities([]);
       } else if (effectiveProject === selectedProject) {
         setAssets(preAssets);
         setAssessments(preAssessments);
         setBugs(preBugs);
+        setScans(preScans);
+        setVulnerabilities(preVulns);
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
@@ -256,12 +274,16 @@ export function GovernanceWorkspace({
       sentinelApi.listAssets(token, selectedProject),
       sentinelApi.listProjectAssessments(token, selectedProject),
       sentinelApi.listProjectBugs(token, selectedProject).catch(() => []),
+      sentinelApi.listProjectScans(token, selectedProject).catch(() => []),
+      sentinelApi.listProjectVulnerabilities(token, selectedProject).catch(() => []),
     ])
-      .then(([assetList, assessmentList, bugList]) => {
+      .then(([assetList, assessmentList, bugList, scanList, vulnList]) => {
         if (!active) return;
         setAssets(assetList);
         setAssessments(assessmentList);
         setBugs(bugList);
+        setScans(scanList);
+        setVulnerabilities(vulnList);
       })
       .catch((err) => {
         if (active && err instanceof ApiClientError) {
@@ -279,6 +301,8 @@ export function GovernanceWorkspace({
     setAssets([]);
     setAssessments([]);
     setBugs([]);
+    setScans([]);
+    setVulnerabilities([]);
     setApiKeys([]);
     setMembers([]);
   }
@@ -288,11 +312,15 @@ export function GovernanceWorkspace({
     setAssets([]);
     setAssessments([]);
     setBugs([]);
+    setScans([]);
+    setVulnerabilities([]);
   }
 
   const visibleAssets = selectedProject ? assets : [];
   const visibleAssessments = selectedProject ? assessments : [];
   const visibleBugs = selectedProject ? bugs : [];
+  const visibleScans = selectedProject ? scans : [];
+  const visibleVulnerabilities = selectedProject ? vulnerabilities : [];
   const visibleApiKeys = selectedOrgSlug && canManageOrg ? apiKeys : [];
   const visibleMembers = selectedOrgSlug && canManageOrg ? members : [];
 
@@ -360,6 +388,8 @@ export function GovernanceWorkspace({
           assets={visibleAssets}
           assessments={visibleAssessments}
           bugs={visibleBugs}
+          scans={visibleScans}
+          vulnerabilities={visibleVulnerabilities}
           auditLogs={auditLogs}
           apiKeys={visibleApiKeys}
           modules={modules}
@@ -433,6 +463,7 @@ export function GovernanceWorkspace({
           token={token}
           projectKey={selectedProject}
           bugs={visibleBugs}
+          vulnerabilities={visibleVulnerabilities}
           canWrite={canEditScope}
           globalSearch={globalSearch}
           onRefresh={loadAll}

@@ -100,13 +100,17 @@ public class RedisStateService {
 
     public void setScanState(String scanId, String status, int progressPct, String scanner, String targetHost) {
         String key = "sentinelx:scan:state:" + scanId;
-        redisTemplate.opsForHash().putAll(key, Map.of(
-                "status", status,
-                "progressPct", String.valueOf(progressPct),
-                "scanner", scanner,
-                "targetHost", targetHost,
-                "updatedAt", Instant.now().toString()));
-        redisTemplate.expire(key, DEFAULT_SCAN_TTL);
+        try {
+            redisTemplate.opsForHash().putAll(key, Map.of(
+                    "status", status,
+                    "progressPct", String.valueOf(progressPct),
+                    "scanner", scanner,
+                    "targetHost", targetHost,
+                    "updatedAt", Instant.now().toString()));
+            redisTemplate.expire(key, DEFAULT_SCAN_TTL);
+        } catch (RuntimeException ex) {
+            log.debug("Redis scan state cache skipped for {}: {}", scanId, ex.getMessage());
+        }
     }
 
     public Map<Object, Object> getScanState(String scanId) {

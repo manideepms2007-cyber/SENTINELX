@@ -94,7 +94,10 @@ sentinelx:
   platform:
     version: 0.1.0-SNAPSHOT
     architecture: modular-monolith
-    current-phase: PHASE_4_QA_AUTOMATION_ENGINE
+    current-phase: PHASE_5_SAST_SCA_SCANNING
+  security-engine:
+    base-url: ${SECURITY_ENGINE_URL:http://127.0.0.1:8000}
+    timeout-seconds: 90
   auth:
     jwt:
       issuer: ${JWT_ISSUER:sentinelx-control-plane}

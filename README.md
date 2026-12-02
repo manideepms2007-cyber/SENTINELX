@@ -48,7 +48,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 4 — QA Automation Engine)
+## Quick Start (Current Phase: Phase 5 — White-Box SAST, SCA & Secret Scanning)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
@@ -66,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 
 ### Run Services Locally (Phase 3.5 Multi-Tenant Developer Platform)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V4`.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V5`.)*
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
@@ -75,6 +75,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    - Organizations & Scoped CI/CD API Keys: `/api/v1/orgs/**`, `/api/v1/orgs/{slug}/members`, `/api/v1/orgs/{slug}/api-keys` (`X-API-Key: sx_live_*`)
    - Tenant Governance, Self-Service Verification & Unified Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
    - Phase 4 QA Execution, Evidence & Defects: `/api/v1/assessments/{key}/execute-qa`, `/api/v1/assessments/{key}/qa-results`, `/api/v1/assessments/{key}/screenshots/{fileName}`, `/api/v1/projects/{key}/bugs`, `/api/v1/projects/{key}/bugs/{id}/status`
+   - Phase 5 White-Box SAST, SCA & Secret Scanning: `/api/v1/assessments/{key}/execute-security`, `/api/v1/assessments/{key}/security-results`, `/api/v1/projects/{key}/scans`, `/api/v1/projects/{key}/vulnerabilities`, `/api/v1/projects/{key}/vulnerabilities/{id}/status`, `/api/v1/scans/{scanId}/raw-evidence`
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://127.0.0.1:8000`):**
@@ -89,6 +90,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    ```
    - Health: `http://127.0.0.1:8000/health`
    - Engine Inventory: `http://127.0.0.1:8000/api/v1/engines`
+   - White-Box Scan Worker: `POST http://127.0.0.1:8000/api/v1/scans/whitebox`
 
 3. **Frontend Dashboard (`http://localhost:5173`):**
    *(Use `npm.cmd` in Windows PowerShell when `.ps1` script execution is restricted.)*

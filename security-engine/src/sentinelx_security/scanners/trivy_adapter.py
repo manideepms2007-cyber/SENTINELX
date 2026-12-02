@@ -1,0 +1,313 @@
+"""Trivy SCA dependency manifest/lockfile parser and vulnerability matcher."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from pathlib import Path
+
+from sentinelx_security.scanners.models import (
+    DependencyComponent,
+    NormalizedFinding,
+    ScannerExecutionResult,
+    iter_repository_files,
+)
+
+MANIFEST_NAMES = {"requirements.txt", "package.json", "pom.xml", "pyproject.toml"}
+
+
+@dataclass(frozen=True)
+class CveAdvisory:
+    ecosystem: str
+    package: str
+    fixed_below: str
+    cve_id: str
+    severity: str
+    cvss: float
+    title: str
+    cwe_id: str
+
+
+ADVISORY_CATALOG: tuple[CveAdvisory, ...] = (
+    CveAdvisory("pypi", "pyyaml", "5.4", "CVE-2020-14343", "CRITICAL", 9.8,
+                "Arbitrary code execution via FullLoader in PyYAML < 5.4", "CWE-502"),
+    CveAdvisory("pypi", "urllib3", "2.0.7", "CVE-2023-45803", "MEDIUM", 5.9,
+                "Request body leak across cross-origin redirect in urllib3 < 2.0.7", "CWE-200"),
+    CveAdvisory("pypi", "requests", "2.32.0", "CVE-2024-35195", "MEDIUM", 5.6,
+                "Session verify=False TLS bypass reuse in requests < 2.32.0", "CWE-295"),
+    CveAdvisory("pypi", "cryptography", "42.0.5", "CVE-2024-26130", "HIGH", 7.5,
+                "NULL pointer dereference parsing PKCS12 in cryptography < 42.0.5", "CWE-476"),
+    CveAdvisory("pypi", "django", "4.2.11", "CVE-2024-27351", "HIGH", 7.5,
+                "ReDoS in django.utils.text.Truncator before Django 4.2.11", "CWE-1333"),
+    CveAdvisory("pypi", "flask", "2.3.2", "CVE-2023-30861", "HIGH", 7.5,
+                "Session cookie disclosure on Vary: Cookie in Flask < 2.3.2", "CWE-539"),
+    CveAdvisory("pypi", "pillow", "10.2.0", "CVE-2024-28219", "HIGH", 7.5,
+                "Buffer overflow in Pillow image codec < 10.2.0", "CWE-120"),
+    CveAdvisory("npm", "lodash", "4.17.21", "CVE-2021-23337", "HIGH", 7.2,
+                "Command injection in lodash.template < 4.17.21", "CWE-94"),
+    CveAdvisory("npm", "minimist", "1.2.6", "CVE-2021-44906", "CRITICAL", 9.8,
+                "Prototype pollution in minimist < 1.2.6", "CWE-1321"),
+    CveAdvisory("npm", "axios", "1.6.0", "CVE-2023-45857", "MEDIUM", 6.5,
+                "Cross-site XSRF token exposure in axios < 1.6.0", "CWE-352"),
+    CveAdvisory("npm", "express", "4.19.2", "CVE-2024-29041", "MEDIUM", 6.1,
+                "Open redirect vulnerability in express < 4.19.2", "CWE-601"),
+    CveAdvisory("npm", "jsonwebtoken", "9.0.0", "CVE-2022-23529", "HIGH", 7.6,
+                "Insecure key verification in jsonwebtoken < 9.0.0", "CWE-347"),
+    CveAdvisory("maven", "org.apache.logging.log4j:log4j-core", "2.17.1", "CVE-2021-44228",
+                "CRITICAL", 10.0, "Log4Shell JNDI remote code execution < 2.17.1", "CWE-502"),
+    CveAdvisory("maven", "com.fasterxml.jackson.core:jackson-databind", "2.15.0",
+                "CVE-2022-42003", "HIGH", 7.5,
+                "Deeply nested wrapper DoS in jackson-databind < 2.15.0", "CWE-502"),
+    CveAdvisory("maven", "org.springframework:spring-webmvc", "6.1.14", "CVE-2024-38816",
+                "HIGH", 7.5, "Path traversal via static RouterFunctions < 6.1.14", "CWE-22"),
+)
+
+
+def _version_tuple(raw: str) -> tuple[int, ...] | None:
+    cleaned = re.sub(r"^[~^>=<\s]+", "", raw.strip())
+    if not cleaned or "${" in cleaned:
+        return None
+    parts = re.findall(r"\d+", cleaned.split("-", 1)[0].split("+", 1)[0])
+    if not parts:
+        return None
+    return tuple(int(p) for p in parts[:4])
+
+
+def _is_below(installed: str, threshold: str) -> bool:
+    inst = _version_tuple(installed)
+    thr = _version_tuple(threshold)
+    if inst is None or thr is None:
+        return False
+    max_len = max(len(inst), len(thr))
+    padded_i = inst + (0,) * (max_len - len(inst))
+    padded_t = thr + (0,) * (max_len - len(thr))
+    return padded_i < padded_t
+
+
+def _parse_requirements(text: str, rel_path: str) -> list[DependencyComponent]:
+    comps: list[DependencyComponent] = []
+    for idx, line in enumerate(text.splitlines(), start=1):
+        stripped = line.split("#", 1)[0].strip()
+        if not stripped or stripped.startswith("-"):
+            continue
+        match = re.match(r"^([A-Za-z0-9_.-]+)\s*(?:==|>=|~=)\s*([A-Za-z0-9_.*+-]+)", stripped)
+        if match:
+            name = match.group(1).lower()
+            ver = match.group(2).strip()
+            comps.append(
+                DependencyComponent("pypi", name, ver, f"pkg:pypi/{name}@{ver}", rel_path, idx)
+            )
+    return comps
+
+
+def _parse_package_json(text: str, rel_path: str) -> list[DependencyComponent]:
+    comps: list[DependencyComponent] = []
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return comps
+    lines = text.splitlines()
+    for section in ("dependencies", "devDependencies"):
+        deps = data.get(section)
+        if not isinstance(deps, dict):
+            continue
+        for pkg, raw_ver in deps.items():
+            ver = str(raw_ver).strip()
+            if not re.search(r"\d", ver):
+                continue
+            clean_ver = re.sub(r"^[~^>=<\s]+", "", ver)
+            line_num = next((i for i, ln in enumerate(lines, 1) if f'"{pkg}"' in ln), 1)
+            purl_name = pkg.replace("@", "%40") if pkg.startswith("@") else pkg
+            comps.append(
+                DependencyComponent(
+                    "npm", pkg, clean_ver, f"pkg:npm/{purl_name}@{clean_ver}", rel_path, line_num
+                )
+            )
+    return comps
+
+
+def _parse_pom_xml(text: str, rel_path: str) -> list[DependencyComponent]:
+    comps: list[DependencyComponent] = []
+    try:
+        root = ET.fromstring(text)
+    except ET.ParseError:
+        return comps
+    ns_prefix = ""
+    if root.tag.startswith("{"):
+        ns_prefix = root.tag.split("}", 1)[0] + "}"
+    props: dict[str, str] = {}
+    props_el = root.find(f"{ns_prefix}properties")
+    if props_el is not None:
+        for child in props_el:
+            tag = child.tag.replace(ns_prefix, "")
+            if child.text:
+                props[tag] = child.text.strip()
+
+    for dep in root.findall(f".//{ns_prefix}dependency"):
+        g_el = dep.find(f"{ns_prefix}groupId")
+        a_el = dep.find(f"{ns_prefix}artifactId")
+        v_el = dep.find(f"{ns_prefix}version")
+        if g_el is None or a_el is None or v_el is None:
+            continue
+        group_id = (g_el.text or "").strip()
+        artifact_id = (a_el.text or "").strip()
+        version = (v_el.text or "").strip()
+        if version.startswith("${") and version.endswith("}"):
+            version = props.get(version[2:-1], version)
+        if not group_id or not artifact_id or "${" in version:
+            continue
+        coord = f"{group_id}:{artifact_id}"
+        comps.append(
+            DependencyComponent(
+                "maven",
+                coord,
+                version,
+                f"pkg:maven/{group_id}/{artifact_id}@{version}",
+                rel_path,
+                None,
+            )
+        )
+    return comps
+
+
+def _run_cli(trivy_bin: str, repo_dir: Path, start: float) -> ScannerExecutionResult | None:
+    cmd = [trivy_bin, "fs", "--format", "json", "--scanners", "vuln", "--quiet", str(repo_dir)]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return None
+
+    findings: list[NormalizedFinding] = []
+    deps: list[DependencyComponent] = []
+    for result in payload.get("Results", []):
+        target = str(result.get("Target", "manifest"))
+        for vuln in result.get("Vulnerabilities", []) or []:
+            pkg = str(vuln.get("PkgName", "package"))
+            installed = str(vuln.get("InstalledVersion", "0"))
+            fixed = str(vuln.get("FixedVersion", "")) or None
+            purl = str(vuln.get("PkgID", f"pkg:generic/{pkg}@{installed}"))
+            sev = str(vuln.get("Severity", "MEDIUM")).upper()
+            if sev not in {"CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO"}:
+                sev = "MEDIUM"
+            findings.append(
+                NormalizedFinding(
+                    scanner="TRIVY",
+                    scan_type="SCA",
+                    rule_id=str(vuln.get("VulnerabilityID", "TRIVY-CVE")),
+                    title=str(vuln.get("Title", f"Vulnerable package {pkg}@{installed}"))[:195],
+                    description=str(vuln.get("Description", "Outdated vulnerable dependency.")),
+                    severity=sev,
+                    cvss_score=float(
+                        (vuln.get("CVSS", {}) or {}).get("nvd", {}).get("V3Score", 7.0)
+                    ),
+                    cwe_id=(vuln.get("CweIDs") or [None])[0],
+                    owasp_category="A06:2021-Vulnerable and Outdated Components",
+                    file_path=target,
+                    line_number=None,
+                    package_purl=purl,
+                    fixed_version=fixed,
+                    remediation=(
+                        f"Upgrade {pkg} to {fixed}." if fixed else "Upgrade to patched release."
+                    ),
+                    category="DEPENDENCY_TESTING",
+                ).with_fingerprint()
+            )
+            deps.append(DependencyComponent("sca", pkg, installed, purl, target))
+
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    return ScannerExecutionResult(
+        scanner="TRIVY",
+        scan_type="SCA",
+        mode="CLI",
+        exit_code=proc.returncode,
+        duration_ms=elapsed_ms,
+        files_scanned=len(payload.get("Results", [])),
+        findings=findings,
+        dependencies=deps,
+        raw_payload={"mode": "CLI", "results": [f.to_dict() for f in findings]},
+    ).finalized()
+
+
+def run_trivy_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutionResult:
+    """Runs Trivy CLI if installed or built-in SCA manifest & advisory matching."""
+    start = time.perf_counter()
+    if prefer_cli:
+        trivy_bin = shutil.which("trivy")
+        if trivy_bin:
+            cli_res = _run_cli(trivy_bin, repo_dir, start)
+            if cli_res is not None:
+                return cli_res
+
+    files_scanned = 0
+    dependencies: list[DependencyComponent] = []
+    findings: list[NormalizedFinding] = []
+    for file_path, rel_path in iter_repository_files(repo_dir, exact_names=MANIFEST_NAMES):
+        files_scanned += 1
+        try:
+            text = file_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if file_path.name == "requirements.txt":
+            dependencies.extend(_parse_requirements(text, rel_path))
+        elif file_path.name == "package.json":
+            dependencies.extend(_parse_package_json(text, rel_path))
+        elif file_path.name == "pom.xml":
+            dependencies.extend(_parse_pom_xml(text, rel_path))
+
+    for comp in dependencies:
+        for adv in ADVISORY_CATALOG:
+            if comp.ecosystem != adv.ecosystem:
+                continue
+            if comp.name.lower() != adv.package.lower():
+                continue
+            if _is_below(comp.version, adv.fixed_below):
+                findings.append(
+                    NormalizedFinding(
+                        scanner="TRIVY",
+                        scan_type="SCA",
+                        rule_id=adv.cve_id,
+                        title=f"{adv.cve_id}: {comp.name}@{comp.version} (< {adv.fixed_below})",
+                        description=adv.title,
+                        severity=adv.severity,
+                        cvss_score=adv.cvss,
+                        cwe_id=adv.cwe_id,
+                        owasp_category="A06:2021-Vulnerable and Outdated Components",
+                        file_path=comp.file_path,
+                        line_number=comp.line_number,
+                        package_purl=comp.purl,
+                        fixed_version=adv.fixed_below,
+                        remediation=f"Upgrade {comp.name} to >= {adv.fixed_below}.",
+                        category="DEPENDENCY_TESTING",
+                    ).with_fingerprint()
+                )
+
+    elapsed_ms = int((time.perf_counter() - start) * 1000)
+    return ScannerExecutionResult(
+        scanner="TRIVY",
+        scan_type="SCA",
+        mode="BUILTIN_MANIFEST_SCA",
+        exit_code=0,
+        duration_ms=elapsed_ms,
+        files_scanned=files_scanned,
+        findings=findings,
+        dependencies=dependencies,
+        raw_payload={
+            "mode": "BUILTIN_MANIFEST_SCA",
+            "files_scanned": files_scanned,
+            "dependencies_count": len(dependencies),
+            "findings_count": len(findings),
+            "dependencies": [d.to_dict() for d in dependencies[:200]],
+            "results": [f.to_dict() for f in findings],
+        },
+    ).finalized()

@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Image as ImageIcon, Play, RefreshCw, Terminal, X } from 'lucide-react';
+import { FileCode2, Image as ImageIcon, Play, RefreshCw, ShieldAlert, Terminal, X } from 'lucide-react';
 import {
   ApiClientError,
   sentinelApi,
   type AssessmentSummary,
   type AuditLogSummary,
   type QaAssessmentResultResponse,
+  type ScannerRawEvidenceResponse,
+  type SecurityScanResultResponse,
 } from '../../api/client';
 import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
 
@@ -34,6 +36,8 @@ export function MonitorView({
 }: MonitorViewProps) {
   const [logFilter, setLogFilter] = useState('');
   const [qaResult, setQaResult] = useState<QaAssessmentResultResponse | null>(null);
+  const [secResult, setSecResult] = useState<SecurityScanResultResponse | null>(null);
+  const [rawEvidence, setRawEvidence] = useState<ScannerRawEvidenceResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
   const [previewLabel, setPreviewLabel] = useState<string>('');
@@ -42,22 +46,26 @@ export function MonitorView({
     assessments.find((a) => a.assessmentKey === selectedAssessmentKey) ?? assessments[0];
   const activeQaResult =
     activeRun && qaResult?.assessment.assessmentKey === activeRun.assessmentKey ? qaResult : null;
+  const activeSecResult =
+    activeRun && secResult?.assessment.assessmentKey === activeRun.assessmentKey ? secResult : null;
 
   useEffect(() => {
     if (!activeRun) {
       return;
     }
     let active = true;
-    sentinelApi
-      .getQaResults(token, activeRun.assessmentKey)
-      .then((res) => {
-        if (active) {
-          setQaResult(res);
-        }
-      })
-      .catch(() => {
-        // Keep panel gracefully empty until QA run executes.
-      });
+    Promise.allSettled([
+      sentinelApi.getQaResults(token, activeRun.assessmentKey),
+      sentinelApi.getSecurityResults(token, activeRun.assessmentKey),
+    ]).then(([qaRes, secRes]) => {
+      if (!active) return;
+      if (qaRes.status === 'fulfilled') {
+        setQaResult(qaRes.value);
+      }
+      if (secRes.status === 'fulfilled') {
+        setSecResult(secRes.value);
+      }
+    });
     return () => {
       active = false;
     };
@@ -89,6 +97,34 @@ export function MonitorView({
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA run failed');
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleRunSecurity() {
+    if (!activeRun) return;
+    setBusy(true);
+    try {
+      const res = await sentinelApi.executeSecurity(token, activeRun.assessmentKey, { profile: 'SAFE' });
+      setSecResult(res);
+      await onRefresh();
+      onStatus(
+        `Security scan completed for ${activeRun.assessmentKey}: ${res.sastCount} SAST, ${res.scaCount} SCA, ${res.secretsCount} Secret finding(s)`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Security scan failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleInspectRawEvidence(scanId: number) {
+    try {
+      const evidence = await sentinelApi.getScanRawEvidence(token, scanId);
+      setRawEvidence(evidence);
+    } catch (err) {
+      onError(
+        err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Unable to load MongoDB evidence',
+      );
     }
   }
 
@@ -135,7 +171,7 @@ export function MonitorView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          {canRun && activeRun && (
+          {canRun && activeRun && activeRun.mode !== 'WHITE_BOX' && (
             <button
               type="button"
               disabled={busy}
@@ -144,6 +180,17 @@ export function MonitorView({
             >
               <Play className="h-3.5 w-3.5" />
               {busy ? 'Running QA...' : 'Run QA Engine'}
+            </button>
+          )}
+          {canRun && activeRun && activeRun.repositoryUrl && activeRun.mode !== 'BLACK_BOX' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleRunSecurity()}
+              className="inline-flex items-center gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-500/20 disabled:opacity-50"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              {busy ? 'Scanning...' : 'Run SAST/SCA'}
             </button>
           )}
           <button
@@ -314,6 +361,86 @@ export function MonitorView({
                 src={previewObjectUrl}
                 alt={`Screenshot for ${previewLabel}`}
                 className="max-h-[420px] w-auto rounded border border-[#2B3746] bg-[#0A0D10]"
+              />
+            </Panel>
+          )}
+
+          {activeSecResult && activeSecResult.scans.length > 0 && (
+            <Panel
+              title={`White-Box SAST, SCA & Secret Scans (${activeSecResult.scans.length})`}
+              subtitle={`SAST: ${activeSecResult.sastCount} · SCA: ${activeSecResult.scaCount} · Secrets: ${activeSecResult.secretsCount} · Deps: ${activeSecResult.totalDependencies}`}
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
+                      <th className="py-2 pr-3">Scanner</th>
+                      <th className="py-2 pr-3">Type</th>
+                      <th className="py-2 pr-3">Profile</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 pr-3">Mongo Evidence ID</th>
+                      <th className="py-2 text-right">Evidence</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1F2833]">
+                    {activeSecResult.scans.map((scan) => (
+                      <tr key={scan.id} className="hover:bg-[#10151B]">
+                        <td className="py-2 pr-3 font-mono font-semibold text-[#A3E635]">
+                          {scan.scannerName}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <StatusBadge label={scan.scanType} tone="cyan" />
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-[#9FB0C0]">
+                          {scan.profile}
+                        </td>
+                        <td className="py-2 pr-3">
+                          <StatusBadge
+                            label={scan.status}
+                            tone={scan.status === 'COMPLETED' ? 'green' : 'amber'}
+                          />
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[10px] text-[#8B98A5]">
+                          {scan.rawEvidenceDocId ?? '—'}
+                        </td>
+                        <td className="py-2 text-right">
+                          {scan.rawEvidenceDocId ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectRawEvidence(scan.id)}
+                              className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
+                            >
+                              <FileCode2 className="h-3 w-3 text-[#A3E635]" /> Raw Evidence
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
+          )}
+
+          {rawEvidence && (
+            <Panel
+              title={`MongoDB Raw Scanner Evidence — ${rawEvidence.scannerName} (Scan #${rawEvidence.scanId})`}
+              subtitle={`SHA-256: ${rawEvidence.payloadSha256} · Schema v${rawEvidence.schemaVersion}`}
+              actions={
+                <button
+                  type="button"
+                  onClick={() => setRawEvidence(null)}
+                  className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1]"
+                >
+                  <X className="h-3 w-3" /> Close
+                </button>
+              }
+            >
+              <CodeViewer
+                title={`mongodb://scanner_outputs/${rawEvidence.scanId}/${rawEvidence.scannerName}`}
+                code={JSON.stringify(rawEvidence.rawPayload, null, 2)}
               />
             </Panel>
           )}

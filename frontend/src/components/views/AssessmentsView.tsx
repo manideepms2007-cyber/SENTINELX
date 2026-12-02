@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Activity, GitCompare, Play, RefreshCw } from 'lucide-react';
+import { Activity, GitCompare, Play, RefreshCw, ShieldAlert } from 'lucide-react';
 import {
   ApiClientError,
   sentinelApi,
@@ -97,26 +97,60 @@ export function AssessmentsView({
     }
   }
 
+  async function runSecurityOnAssessment(assessmentKey: string) {
+    setBusy(true);
+    try {
+      const sec = await sentinelApi.executeSecurity(token, assessmentKey, { profile: 'SAFE' });
+      await onRefresh();
+      onStatus(
+        `Completed Phase 5 security scan for ${assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Security scan failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleLaunch(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!projectKey || !effectiveAssetId) return;
     setBusy(true);
     try {
+      const targetAsset = assets.find((a) => String(a.id) === effectiveAssetId);
       const created = await sentinelApi.createAssessment(token, projectKey, {
         assetId: Number(effectiveAssetId),
         mode,
         fullAssessment,
         categories: fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories,
       });
-      const qa = await sentinelApi.executeQa(token, created.assessmentKey, {
-        p95BudgetMs: budgetForIntensity(intensity),
-        captureScreenshot: true,
-        enableBrowserCapture: true,
-      });
-      await onRefresh();
-      onStatus(
-        `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)`,
-      );
+
+      if (mode === 'WHITE_BOX') {
+        const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
+          profile: 'SAFE',
+        });
+        await onRefresh();
+        onStatus(
+          `Completed WHITE_BOX assessment ${created.assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
+        );
+      } else {
+        const qa = await sentinelApi.executeQa(token, created.assessmentKey, {
+          p95BudgetMs: budgetForIntensity(intensity),
+          captureScreenshot: true,
+          enableBrowserCapture: true,
+        });
+        let secNote = '';
+        if (mode === 'FULL' && targetAsset?.repositoryUrl) {
+          const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
+            profile: 'SAFE',
+          });
+          secNote = ` · ${sec.vulnerabilities?.length ?? 0} security finding(s)`;
+        }
+        await onRefresh();
+        onStatus(
+          `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)${secNote}`,
+        );
+      }
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Launch failed');
     } finally {
@@ -128,15 +162,28 @@ export function AssessmentsView({
     setBusy(true);
     try {
       const retest = await sentinelApi.retestAssessment(token, assessmentKey);
-      const qa = await sentinelApi.executeQa(token, retest.assessmentKey, {
-        p95BudgetMs: budgetForIntensity(intensity),
-        captureScreenshot: true,
-        enableBrowserCapture: true,
-      });
-      await onRefresh();
-      onStatus(
-        `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed`,
-      );
+      if (retest.mode === 'WHITE_BOX') {
+        const sec = await sentinelApi.executeSecurity(token, retest.assessmentKey, {
+          profile: 'SAFE',
+        });
+        await onRefresh();
+        onStatus(
+          `Completed white-box retest ${retest.assessmentKey} (parent ${assessmentKey}): ${sec.vulnerabilities?.length ?? 0} finding(s)`,
+        );
+      } else {
+        const qa = await sentinelApi.executeQa(token, retest.assessmentKey, {
+          p95BudgetMs: budgetForIntensity(intensity),
+          captureScreenshot: true,
+          enableBrowserCapture: true,
+        });
+        if (retest.mode === 'FULL' && retest.repositoryUrl) {
+          await sentinelApi.executeSecurity(token, retest.assessmentKey, { profile: 'SAFE' });
+        }
+        await onRefresh();
+        onStatus(
+          `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed`,
+        );
+      }
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
     } finally {
@@ -331,7 +378,7 @@ export function AssessmentsView({
                     </td>
                     <td className="py-2.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {canRun && run.status === 'QUEUED' && (
+                        {canRun && run.status === 'QUEUED' && run.mode !== 'WHITE_BOX' && (
                           <button
                             type="button"
                             disabled={busy}
@@ -339,6 +386,16 @@ export function AssessmentsView({
                             className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
                           >
                             <Play className="h-3 w-3" /> Run QA
+                          </button>
+                        )}
+                        {canRun && run.repositoryUrl && run.mode !== 'BLACK_BOX' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runSecurityOnAssessment(run.assessmentKey)}
+                            className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-medium text-amber-300 hover:bg-amber-500/20"
+                          >
+                            <ShieldAlert className="h-3 w-3" /> Run SAST/SCA
                           </button>
                         )}
                         <button

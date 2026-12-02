@@ -8,7 +8,9 @@ import {
   type DatabaseHealthSummary,
   type PlatformModuleDescriptor,
   type ProjectSummary,
+  type ScanSummary,
   TESTING_CATEGORIES,
+  type VulnerabilitySummary,
 } from '../../api/client';
 import { type NavViewId } from '../../data/platformCatalog';
 import { EmptyState, KpiCard, Panel, StatusBadge } from '../ui/Primitives';
@@ -20,6 +22,8 @@ interface OverviewViewProps {
   assets: AssetSummary[];
   assessments: AssessmentSummary[];
   bugs: BugReportSummary[];
+  scans?: ScanSummary[];
+  vulnerabilities?: VulnerabilitySummary[];
   auditLogs: AuditLogSummary[];
   apiKeys: ApiKeySummary[];
   modules: PlatformModuleDescriptor[];
@@ -34,6 +38,8 @@ export function OverviewView({
   assets,
   assessments,
   bugs,
+  scans = [],
+  vulnerabilities = [],
   auditLogs,
   apiKeys,
   modules,
@@ -44,11 +50,24 @@ export function OverviewView({
   const authorizedCount = assets.filter((a) => a.authorized).length;
   const blockedEvents = auditLogs.filter((l) => l.outcome === 'DENIED').length;
   const completedRuns = assessments.filter((a) => a.status === 'COMPLETED').length;
-  const openDefects = bugs.filter((b) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length;
-  const criticalCount = bugs.filter((b) => b.severity === 'CRITICAL').length;
-  const highCount = bugs.filter((b) => b.severity === 'HIGH').length;
-  const mediumCount = bugs.filter((b) => b.severity === 'MEDIUM').length;
-  const lowCount = bugs.filter((b) => b.severity === 'LOW').length;
+  const openBugs = bugs.filter((b) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length;
+  const openVulns = vulnerabilities.filter(
+    (v) => v.status === 'OPEN' || v.status === 'TRIAGED' || v.status === 'IN_PROGRESS',
+  ).length;
+  const openDefects = openBugs + openVulns;
+  const criticalCount =
+    bugs.filter((b) => b.severity === 'CRITICAL').length +
+    vulnerabilities.filter((v) => v.severity === 'CRITICAL').length;
+  const highCount =
+    bugs.filter((b) => b.severity === 'HIGH').length +
+    vulnerabilities.filter((v) => v.severity === 'HIGH').length;
+  const mediumCount =
+    bugs.filter((b) => b.severity === 'MEDIUM').length +
+    vulnerabilities.filter((v) => v.severity === 'MEDIUM').length;
+  const lowCount =
+    bugs.filter((b) => b.severity === 'LOW').length +
+    vulnerabilities.filter((v) => v.severity === 'LOW').length;
+  const infoCount = vulnerabilities.filter((v) => v.severity === 'INFO').length;
   const queuedOrRunning = assessments.filter(
     (a) => a.status === 'QUEUED' || a.status === 'RUNNING',
   ).length;
@@ -80,13 +99,13 @@ export function OverviewView({
             Security &amp; Quality Overview
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Real-time control plane and Phase 4 QA telemetry for project{' '}
-            <code className="text-[#A3E635]">{selectedProject || 'workspace'}</code>. Scanners and
-            security adapters expand in Phases 5–8.
+            Real-time control plane, Phase 4 QA, and Phase 5 SAST/SCA security telemetry for{' '}
+            <code className="text-[#A3E635]">{selectedProject || 'workspace'}</code>.{' '}
+            {scans.length > 0 && `${scans.length} white-box scan(s) recorded.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="PHASE 4 QA ENGINE ACTIVE" tone="lime" />
+          <StatusBadge label="PHASE 5 SAST & SCA ACTIVE" tone="lime" />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>
@@ -122,7 +141,7 @@ export function OverviewView({
         <KpiCard
           label="Open Defects & Findings"
           value={openDefects}
-          hint={`${bugs.length} persisted in bug_reports`}
+          hint={`${vulnerabilities.length} SAST/SCA · ${bugs.length} QA bugs`}
           accent={openDefects > 0 ? 'red' : 'green'}
           onClick={() => onNavigate('findings')}
         />
@@ -169,7 +188,7 @@ export function OverviewView({
                   { label: 'High', count: highCount, color: '#F97316' },
                   { label: 'Medium', count: mediumCount, color: '#F59E0B' },
                   { label: 'Low', count: lowCount, color: '#3B82F6' },
-                  { label: 'Info', count: 0, color: '#22D3EE' },
+                  { label: 'Info', count: infoCount, color: '#22D3EE' },
                 ]}
               />
             </div>

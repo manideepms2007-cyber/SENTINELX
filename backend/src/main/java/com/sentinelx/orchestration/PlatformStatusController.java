@@ -52,8 +52,8 @@ public class PlatformStatusController {
                 new ModuleDescriptor(
                         "qa-engine", "QA Automation Framework", "Quality", "Java 21 / Playwright", "ACTIVE", 4),
                 new ModuleDescriptor(
-                        "security-engine", "Vulnerability & Network Engine",
-                        "Cybersecurity", "Python 3.12 / FastAPI", "INITIALIZED", 5),
+                        "security-engine", "Vulnerability & SAST/SCA Engine",
+                        "Cybersecurity", "Python 3.12 / FastAPI (Semgrep, Trivy, Gitleaks)", "ACTIVE", 5),
                 new ModuleDescriptor(
                         "ai-engine", "Vulnerability Intelligence Engine", "AI/ML", "Python 3.12", "INITIALIZED", 8),
                 new ModuleDescriptor(

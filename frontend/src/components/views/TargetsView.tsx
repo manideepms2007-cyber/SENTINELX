@@ -110,9 +110,10 @@ export function TargetsView({
 
   async function handleWizardSave() {
     if (!selectedProject) return;
+    const savedName = wizName.trim();
     try {
       await sentinelApi.registerAsset(token, selectedProject, {
-        name: wizName.trim(),
+        name: savedName,
         assetType: wizTargetType,
         baseUrlOrHost: wizUrl.trim(),
         criticality: wizCriticality,
@@ -124,25 +125,27 @@ export function TargetsView({
       setWizardStep(1);
       setShowWizard(false);
       await onRefresh();
-      onStatus('Application onboarded as PENDING VERIFICATION / APPROVAL');
+      onStatus(`Application ${savedName} onboarded as PENDING VERIFICATION / APPROVAL`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Onboarding failed');
     }
   }
 
-  async function handleRequestChallenge(assetId: number) {
+  async function handleRequestChallenge(asset: AssetSummary) {
     if (!selectedProject) return;
-    const method = verifyMethodByAsset[assetId] ?? 'LOCAL_LAB';
+    const defaultMethod =
+      asset.verificationMethod !== 'ADMIN_APPROVAL' ? asset.verificationMethod : 'LOCAL_LAB';
+    const method = verifyMethodByAsset[asset.id] ?? defaultMethod;
     try {
       const challenge = await sentinelApi.requestVerificationChallenge(
         token,
         selectedProject,
-        assetId,
+        asset.id,
         method,
       );
       setActiveChallenge(challenge);
-      setVerifyTokenByAsset((prev) => ({ ...prev, [assetId]: challenge.verificationToken }));
-      onStatus(`Verification challenge issued for asset #${assetId} (${method})`);
+      setVerifyTokenByAsset((prev) => ({ ...prev, [asset.id]: challenge.verificationToken }));
+      onStatus(`Verification challenge issued for asset #${asset.id} (${method})`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Challenge failed');
     }
@@ -261,7 +264,12 @@ export function TargetsView({
                 <button
                   key={opt.val}
                   type="button"
-                  onClick={() => setWizTargetType(opt.val)}
+                  onClick={() => {
+                    setWizTargetType(opt.val);
+                    if (opt.val === 'REPOSITORY') {
+                      setWizMethod('GITHUB_APP');
+                    }
+                  }}
                   className={`rounded border p-3 text-left text-xs ${
                     wizTargetType === opt.val
                       ? 'border-[#A3E635] bg-[#A3E635]/10 text-[#F8FAFC]'
@@ -652,7 +660,12 @@ export function TargetsView({
                     <ShieldCheck className="h-3.5 w-3.5 text-[#A3E635]" />
                     <select
                       aria-label={`Verification method for ${asset.name}`}
-                      value={verifyMethodByAsset[asset.id] ?? 'LOCAL_LAB'}
+                      value={
+                        verifyMethodByAsset[asset.id] ??
+                        (asset.verificationMethod !== 'ADMIN_APPROVAL'
+                          ? asset.verificationMethod
+                          : 'LOCAL_LAB')
+                      }
                       onChange={(e) =>
                         setVerifyMethodByAsset((prev) => ({
                           ...prev,
@@ -669,7 +682,7 @@ export function TargetsView({
                     </select>
                     <button
                       type="button"
-                      onClick={() => void handleRequestChallenge(asset.id)}
+                      onClick={() => void handleRequestChallenge(asset)}
                       className="inline-flex items-center gap-1 rounded border border-[#A3E635]/40 bg-[#A3E635]/10 px-2.5 py-1 text-[11px] font-medium text-[#A3E635] hover:bg-[#A3E635]/20"
                     >
                       <Sparkles className="h-3 w-3" />
