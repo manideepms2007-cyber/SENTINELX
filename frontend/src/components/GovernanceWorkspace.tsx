@@ -102,31 +102,38 @@ export function GovernanceWorkspace({
 
   const loadAll = useCallback(async () => {
     try {
-      const orgListPromise = sentinelApi.listOrgs(token);
+      const orgList = await sentinelApi.listOrgs(token);
+      setOrgs(orgList);
+      const effectiveSlug = selectedOrgSlug || orgList[0]?.slug || '';
+      if (effectiveSlug && effectiveSlug !== selectedOrgSlug) {
+        setSelectedOrgSlug(effectiveSlug);
+      }
+
+      const callerOrg = orgList.find((item) => item.slug === effectiveSlug);
+      const callerOrgRole = callerOrg?.callerRole;
+      const callerCanManageOrg =
+        callerOrgRole === 'OWNER' ||
+        callerOrgRole === 'ADMIN' ||
+        callerOrgRole === 'PLATFORM_ADMIN' ||
+        (!callerOrg && isAdmin);
+
       const usersPromise = isAdmin
         ? sentinelApi.listUsers(token)
         : Promise.resolve<UserSummary[] | null>(null);
       const auditPromise = canViewAudit
         ? sentinelApi.listAuditLogs(token)
         : Promise.resolve<AuditLogSummary[] | null>(null);
-
-      let effectiveSlug = selectedOrgSlug;
-      if (!effectiveSlug) {
-        const initialOrgs = await orgListPromise;
-        setOrgs(initialOrgs);
-        effectiveSlug = initialOrgs[0]?.slug ?? '';
-        if (effectiveSlug) {
-          setSelectedOrgSlug(effectiveSlug);
-        }
-      }
-
       const projPromise = effectiveSlug
         ? sentinelApi.listOrgProjects(token, effectiveSlug)
         : sentinelApi.listProjects(token);
       const keysPromise =
-        effectiveSlug && canManageOrg ? sentinelApi.listApiKeys(token, effectiveSlug) : Promise.resolve([]);
+        effectiveSlug && callerCanManageOrg
+          ? sentinelApi.listApiKeys(token, effectiveSlug)
+          : Promise.resolve([]);
       const membersPromise =
-        effectiveSlug && canManageOrg ? sentinelApi.listOrgMembers(token, effectiveSlug) : Promise.resolve([]);
+        effectiveSlug && callerCanManageOrg
+          ? sentinelApi.listOrgMembers(token, effectiveSlug)
+          : Promise.resolve([]);
       const preAssetsPromise = selectedProject
         ? sentinelApi.listAssets(token, selectedProject)
         : Promise.resolve<AssetSummary[]>([]);
@@ -144,7 +151,6 @@ export function GovernanceWorkspace({
         : Promise.resolve<VulnerabilitySummary[]>([]);
 
       const [
-        orgList,
         projectList,
         keyList,
         memberList,
@@ -156,7 +162,6 @@ export function GovernanceWorkspace({
         preScans,
         preVulns,
       ] = await Promise.all([
-        orgListPromise,
         projPromise,
         keysPromise,
         membersPromise,
@@ -169,7 +174,6 @@ export function GovernanceWorkspace({
         preVulnsPromise,
       ]);
 
-      setOrgs(orgList);
       setProjects(projectList);
       setApiKeys(keyList);
       setMembers(memberList);
@@ -181,6 +185,7 @@ export function GovernanceWorkspace({
         : (projectList[0]?.projectKey ?? '');
       if (effectiveProject !== selectedProject) {
         setSelectedProject(effectiveProject);
+        setSelectedAssessmentKey('');
       }
 
       if (!effectiveProject) {
@@ -201,7 +206,7 @@ export function GovernanceWorkspace({
         setErrorMessage(`[${err.errorCode}] ${err.message}`);
       }
     }
-  }, [canManageOrg, canViewAudit, isAdmin, selectedOrgSlug, selectedProject, token]);
+  }, [canViewAudit, isAdmin, selectedOrgSlug, selectedProject, token]);
 
   useEffect(() => {
     let active = true;
@@ -295,9 +300,18 @@ export function GovernanceWorkspace({
     };
   }, [selectedProject, token]);
 
+  const handleNavigateView = useCallback((view: NavViewId) => {
+    if (view === 'assessments') {
+      setPreselectedCategories(undefined);
+    }
+    setActiveView(view);
+  }, []);
+
   function handleSelectOrg(slug: string) {
     setSelectedOrgSlug(slug);
     setSelectedProject('');
+    setSelectedAssessmentKey('');
+    setPreselectedCategories(undefined);
     setAssets([]);
     setAssessments([]);
     setBugs([]);
@@ -309,6 +323,8 @@ export function GovernanceWorkspace({
 
   function handleSelectProject(key: string) {
     setSelectedProject(key);
+    setSelectedAssessmentKey('');
+    setPreselectedCategories(undefined);
     setAssets([]);
     setAssessments([]);
     setBugs([]);
@@ -324,7 +340,7 @@ export function GovernanceWorkspace({
   const visibleApiKeys = selectedOrgSlug && canManageOrg ? apiKeys : [];
   const visibleMembers = selectedOrgSlug && canManageOrg ? members : [];
 
-  async function handleCreateOrg(slug: string, name: string) {
+  async function handleCreateOrg(slug: string, name: string): Promise<boolean> {
     try {
       const created = await sentinelApi.createOrg(token, {
         slug,
@@ -334,8 +350,10 @@ export function GovernanceWorkspace({
       handleSelectOrg(created.slug);
       handleStatus(`Created workspace organization ${created.name} (${created.slug})`);
       await loadAll();
+      return true;
     } catch (err) {
       handleError(err instanceof ApiClientError ? err.message : 'Workspace creation failed');
+      return false;
     }
   }
 
@@ -350,14 +368,14 @@ export function GovernanceWorkspace({
       selectedProject={selectedProject}
       onSelectProject={handleSelectProject}
       activeView={activeView}
-      onNavigate={setActiveView}
+      onNavigate={handleNavigateView}
       backendStatus={backendStatus}
       statusMeta={statusMeta}
       dbHealth={dbHealth}
       globalSearch={globalSearch}
       onGlobalSearchChange={setGlobalSearch}
       recentEventCount={auditLogs.length}
-      onQuickAssessment={() => setActiveView('assessments')}
+      onQuickAssessment={() => handleNavigateView('assessments')}
       onSignOut={onSignOut}
     >
       {errorMessage && (
@@ -394,7 +412,7 @@ export function GovernanceWorkspace({
           apiKeys={visibleApiKeys}
           modules={modules}
           dbHealth={dbHealth}
-          onNavigate={setActiveView}
+          onNavigate={handleNavigateView}
           onSelectAssessment={(key) => setSelectedAssessmentKey(key)}
         />
       )}
@@ -418,6 +436,7 @@ export function GovernanceWorkspace({
 
       {activeView === 'assessments' && (
         <AssessmentsView
+          key={selectedProject || 'none'}
           token={token}
           projectKey={selectedProject}
           assets={visibleAssets}
@@ -436,6 +455,7 @@ export function GovernanceWorkspace({
 
       {activeView === 'monitor' && (
         <MonitorView
+          key={selectedProject || 'none'}
           token={token}
           assessments={visibleAssessments}
           selectedAssessmentKey={selectedAssessmentKey}
@@ -460,6 +480,7 @@ export function GovernanceWorkspace({
 
       {activeView === 'findings' && (
         <FindingsView
+          key={selectedProject || 'none'}
           token={token}
           projectKey={selectedProject}
           bugs={visibleBugs}
@@ -469,12 +490,13 @@ export function GovernanceWorkspace({
           onRefresh={loadAll}
           onStatus={handleStatus}
           onError={handleError}
-          onTriggerRetestWorkflow={() => setActiveView('assessments')}
+          onTriggerRetestWorkflow={() => handleNavigateView('assessments')}
         />
       )}
 
       {activeView === 'playground' && (
         <PlaygroundView
+          key={`${selectedProject || 'none'}:${visibleAssets[0]?.id ?? 0}`}
           token={token}
           projectKey={selectedProject}
           assets={visibleAssets}
@@ -499,7 +521,7 @@ export function GovernanceWorkspace({
           bugs={visibleBugs}
           scans={visibleScans}
           vulnerabilities={visibleVulnerabilities}
-          onGoToApiKeys={() => setActiveView('settings')}
+          onGoToApiKeys={() => handleNavigateView('settings')}
         />
       )}
 

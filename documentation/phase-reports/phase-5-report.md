@@ -30,7 +30,8 @@
 
 - **Frontend Developer Security & QA Workbench (`frontend/`):**
   - Extended `frontend/src/api/client.ts` and `GovernanceWorkspace.tsx` with Phase 5 `scans`, `vulnerabilities`, `raw-evidence`, and triage APIs.
-  - Updated `OverviewView.tsx`, `TargetsView.tsx`, `AssessmentsView.tsx`, `MonitorView.tsx` (`White-Box SAST, SCA & Secret Scans` table + inline MongoDB Raw Evidence viewer), `FindingsView.tsx` (dual `QA Defects` / `Security Vulnerabilities` tabs, PURL/file/line/fix metadata, and triage workflow), and `App.test.tsx`.
+  - Updated `OverviewView.tsx`, `TargetsView.tsx`, `AssessmentsView.tsx`, `MonitorView.tsx` (`White-Box SAST, SCA & Secret Scans` table + inline MongoDB Raw Evidence viewer + QA failure banner), `FindingsView.tsx` (dual `QA Defects` / `Security Vulnerabilities` tabs, PURL/file/line/fix metadata, and triage workflow), and `App.test.tsx`.
+  - Bound Vite dev server to `127.0.0.1:5173` in `vite.config.ts` (so both `http://localhost:5173/` and `http://127.0.0.1:5173/` connect without Windows IPv6 fallback stalls), removed external Google Fonts CDN links from `index.html`, and hardened workspace/project state isolation (`GovernanceWorkspace.tsx`, `AppShell.tsx`, `PlaygroundView.tsx`, `LogsSettingsView.tsx`).
 
 ## Final Verification Results
 
@@ -40,5 +41,5 @@
 | Backend Checkstyle & DB Integration Suite | `mvn -f backend/pom.xml -o checkstyle:check test -B` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`0` Checkstyle violations; `26` passed, `0` failed, `0` skipped across unit, MockMvc, Flyway `V5`, and polyglot DB tests) |
 | Frontend Unit Tests, Lint & Build | `npm.cmd --prefix frontend test && npm.cmd --prefix frontend run lint && npm.cmd --prefix frontend run build` | Passed (Vitest: `2` passed; ESLint: `0` errors; Vite build succeeded) |
 | Python Static Analysis | `uv run --no-sync python -m ruff check .` | Passed (`All checks passed!`) |
-| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`11 passed in 5.83s`, `0` skipped) |
-| Live 12-Step Chrome E2E (`:5173` -> `:8080` -> `:8000`) | Playwright Headless Chrome + live HTTP git repo | Passed (`CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `HTTP_ERRORS=0`; verified Phase 4 `FULL` QA + screenshot + `BUG-` triage, `REPOSITORY` auto-fill & `WHITE_BOX` auto-selection, SAST/SCA/Gitleaks + MongoDB Raw Evidence switching, severity filter reset, triage lifecycle, and Reports integration) |
+| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`11 passed in 6.35s`, `0` skipped) |
+| Live 12-Step & 14-Step Chrome E2E (`:5173` -> `:8080` -> `:8000`) | Playwright Headless Chrome (`http://localhost:5173/` & `http://127.0.0.1:5173/`) + live HTTP git repo | Passed (`CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `HTTP_ERRORS=0`; verified Phase 4 `FULL`/`BLACK_BOX`/offline-target QA + screenshot loading, `REPOSITORY` auto-fill & `WHITE_BOX`/Retest, SAST/SCA/Gitleaks + MongoDB Raw Evidence switching, `Test Library` suite building, `Findings` triage, `Attack Playground` 200/403 & project switch sync, all 14 navigation views, API key create/revoke, and workspace isolation) |

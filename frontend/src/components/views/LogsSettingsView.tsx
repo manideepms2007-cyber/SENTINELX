@@ -84,11 +84,17 @@ export function LogsSettingsView({
     );
   }
 
+  function csvCell(value: string | number | null | undefined) {
+    const str = String(value ?? '');
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+
   function exportAuditCsv() {
     const header = 'id,createdAt,actorUsername,action,resourceType,resourceId,outcome,ipAddress';
-    const rows = filteredLogs.map(
-      (l) =>
-        `${l.id},${l.createdAt},${l.actorUsername},${l.action},${l.resourceType},${l.resourceId ?? ''},${l.outcome},${l.ipAddress ?? ''}`,
+    const rows = filteredLogs.map((l) =>
+      [l.id, l.createdAt, l.actorUsername, l.action, l.resourceType, l.resourceId, l.outcome, l.ipAddress]
+        .map(csvCell)
+        .join(','),
     );
     const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -165,6 +171,16 @@ export function LogsSettingsView({
       await onRefresh();
     } catch (err) {
       onError(err instanceof ApiClientError ? err.message : 'User creation failed');
+    }
+  }
+
+  async function handleToggleUserEnabled(target: UserSummary) {
+    try {
+      const updated = await sentinelApi.updateUserStatus(token, target.id, !target.enabled, true);
+      onStatus(`Updated account ${updated.username} (${updated.enabled ? 'ENABLED' : 'DISABLED'})`);
+      await onRefresh();
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'User update failed');
     }
   }
 
@@ -490,11 +506,7 @@ export function LogsSettingsView({
                 {u.username !== session.user.username && (
                   <button
                     type="button"
-                    onClick={() =>
-                      void sentinelApi
-                        .updateUserStatus(token, u.id, !u.enabled, true)
-                        .then(() => onRefresh())
-                    }
+                    onClick={() => void handleToggleUserEnabled(u)}
                     className="rounded border border-[#2B3746] px-2.5 py-1 text-[11px] text-[#CBD5E1] hover:bg-[#1B232D]"
                   >
                     {u.enabled ? 'Disable' : 'Enable / Unlock'}

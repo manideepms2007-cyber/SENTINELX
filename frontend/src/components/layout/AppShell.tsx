@@ -40,7 +40,7 @@ interface AppShellProps {
   orgs: OrganizationSummary[];
   selectedOrgSlug: string;
   onSelectOrg: (slug: string) => void;
-  onCreateOrg: (slug: string, name: string) => Promise<void>;
+  onCreateOrg: (slug: string, name: string) => Promise<boolean>;
   projects: ProjectSummary[];
   selectedProject: string;
   onSelectProject: (key: string) => void;
@@ -144,10 +144,12 @@ export function AppShell({
   async function handleNewOrgSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!newOrgSlug.trim() || !newOrgName.trim()) return;
-    await onCreateOrg(newOrgSlug.trim().toLowerCase(), newOrgName.trim());
-    setNewOrgSlug('');
-    setNewOrgName('');
-    setShowNewOrg(false);
+    const created = await onCreateOrg(newOrgSlug.trim().toLowerCase(), newOrgName.trim());
+    if (created) {
+      setNewOrgSlug('');
+      setNewOrgName('');
+      setShowNewOrg(false);
+    }
   }
 
   function handleNavClick(view: NavViewId) {
