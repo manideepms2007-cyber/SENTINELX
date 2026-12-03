@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 
@@ -54,5 +55,23 @@ class Phase4ApiAndPerfRunnerTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void offlineLocalEndpointReturnsFailedProbeWithoutThrowing() throws IOException {
+        int closedPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            closedPort = socket.getLocalPort();
+        }
+        String offlineUrl = "http://127.0.0.1:" + closedPort + "/api";
+        RestAssuredApiRunner apiRunner = new RestAssuredApiRunner(TargetScopeGuard.localLabOnly());
+        ApiProbeResult offlineRes = apiRunner.probeEndpoint(offlineUrl, "GET");
+        assertFalse(offlineRes.passed());
+        assertEquals(0, offlineRes.statusCode());
+        assertTrue(offlineRes.failureReason() != null && !offlineRes.failureReason().isBlank());
+
+        PerformanceProbeRunner perfRunner = new PerformanceProbeRunner(TargetScopeGuard.localLabOnly());
+        PerformanceMetrics offlinePerf = perfRunner.measure(offlineUrl, 2, 2_000L);
+        assertFalse(offlinePerf.passedThreshold());
     }
 }

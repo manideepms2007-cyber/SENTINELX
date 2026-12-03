@@ -303,6 +303,16 @@ export function MonitorView({
             )}
           </div>
 
+          {activeRun.summary?.qaStatus === 'FAILED' &&
+            typeof activeRun.summary.qaError === 'string' && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
+              >
+                Phase 4 QA Execution Error: {activeRun.summary.qaError}
+              </div>
+            )}
+
           {activeRun.summary?.securityStatus === 'FAILED' &&
             typeof activeRun.summary.securityError === 'string' && (
               <div

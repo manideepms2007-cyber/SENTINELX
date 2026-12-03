@@ -151,15 +151,24 @@ public class QaAutomationService {
         boolean captureShot = request == null || !Boolean.FALSE.equals(request.captureScreenshot());
         boolean enableBrowserCapture = request != null && Boolean.TRUE.equals(request.enableBrowserCapture());
 
-        ProbeBatchOutcome outcome = probeExecutor.executeProbes(
-                snapshot.assessmentKey(),
-                snapshot.mode(),
-                snapshot.targetUrl(),
-                snapshot.categories(),
-                p95BudgetMs,
-                captureShot,
-                enableBrowserCapture,
-                snapshot.parentAssessmentKey());
+        ProbeBatchOutcome outcome;
+        try {
+            outcome = probeExecutor.executeProbes(
+                    snapshot.assessmentKey(),
+                    snapshot.mode(),
+                    snapshot.targetUrl(),
+                    snapshot.categories(),
+                    p95BudgetMs,
+                    captureShot,
+                    enableBrowserCapture,
+                    snapshot.parentAssessmentKey());
+        } catch (Exception ex) {
+            recordQaFailure(snapshot, principal, ipAddress, ex.getMessage());
+            if (ex instanceof RuntimeException runtimeEx) {
+                throw runtimeEx;
+            }
+            throw new IllegalStateException("QA execution failed: " + ex.getMessage(), ex);
+        }
 
         QaAssessmentResultResponse persisted = Objects.requireNonNull(transactionTemplate.execute(status -> {
             AssessmentEntity assessment = findAssessmentOrThrow(snapshot.assessmentKey());
@@ -430,6 +439,44 @@ public class QaAutomationService {
                 bug.getReportedBy() != null ? bug.getReportedBy().getUsername() : null,
                 bug.getCreatedAt(),
                 bug.getUpdatedAt());
+    }
+
+    private void recordQaFailure(
+            AssessmentSnapshot snapshot,
+            SentinelUserPrincipal principal,
+            String ipAddress,
+            String errorMessage) {
+        String truncatedReason = (errorMessage != null && !errorMessage.isBlank())
+                ? truncate(errorMessage.trim(), 300)
+                : "QA execution error";
+        transactionTemplate.executeWithoutResult(status -> {
+            AssessmentEntity assessment = assessmentRepository.findById(snapshot.assessmentId()).orElse(null);
+            UserEntity actor = userRepository.findById(principal.getUserId()).orElse(null);
+            if (assessment != null) {
+                Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
+                summary.put("qaStatus", "FAILED");
+                summary.put("qaError", truncatedReason);
+                assessment.setSummaryJson(summary);
+                assessment.setStatus("FAILED");
+                assessment.setCompletedAt(Instant.now());
+                assessmentRepository.saveAndFlush(assessment);
+            }
+            auditService.recordGuaranteed(
+                    actor,
+                    principal.getUsername(),
+                    "QA_EXECUTION_FAILED",
+                    "ASSESSMENT",
+                    snapshot.assessmentKey(),
+                    "FAILURE",
+                    ipAddress,
+                    Map.of("reason", truncate(truncatedReason, 240)));
+        });
+        redisStateService.setAssessmentState(
+                snapshot.assessmentKey(),
+                "FAILED",
+                snapshot.mode(),
+                snapshot.categories().size(),
+                snapshot.projectKey());
     }
 
     private static long numberOrZero(Object value) {

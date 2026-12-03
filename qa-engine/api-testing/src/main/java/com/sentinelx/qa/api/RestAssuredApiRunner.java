@@ -81,7 +81,7 @@ public final class RestAssuredApiRunner {
                     passed,
                     failure,
                     Map.copyOf(headers));
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
             return new ApiProbeResult(
                     targetUrl,
@@ -99,17 +99,17 @@ public final class RestAssuredApiRunner {
     private static Response executeWithDualStackFallback(
             RestAssuredConfig config,
             URI targetUri,
-            String method) {
+            String method) throws Exception {
         try {
             return dispatchRequest(config, targetUri, method);
-        } catch (RuntimeException primaryEx) {
+        } catch (Exception primaryEx) {
             if (!ScopedHttpAddressResolver.hasConnectCause(primaryEx)) {
                 throw primaryEx;
             }
             for (URI alternate : ScopedHttpAddressResolver.resolveAlternateUris(targetUri)) {
                 try {
                     return dispatchRequest(config, alternate, method);
-                } catch (RuntimeException ignored) {
+                } catch (Exception ignored) {
                     // Continue through resolved alternate addresses.
                 }
             }

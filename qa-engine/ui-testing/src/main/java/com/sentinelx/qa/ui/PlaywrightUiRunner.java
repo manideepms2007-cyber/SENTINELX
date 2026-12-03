@@ -75,7 +75,7 @@ public final class PlaywrightUiRunner {
         }
         try {
             return runWithPlaywright(targetUrl, screenshotOutputFile, startNanos);
-        } catch (RuntimeException ex) {
+        } catch (Exception ex) {
             return runHttpDomFallback(targetUrl, screenshotOutputFile, startNanos, ex.getMessage());
         }
     }

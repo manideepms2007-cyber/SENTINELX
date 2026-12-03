@@ -26,6 +26,7 @@
     - `PATCH /api/v1/projects/{projectKey}/vulnerabilities/{vulnerabilityId}/status`
     - `GET /api/v1/scans/{scanId}/raw-evidence`
   - Updated `application.yml` (`current-phase: PHASE_5_SAST_SCA_SCANNING`) and `PlatformStatusController` (`security-engine` `ACTIVE`), plus `SecurityEngineClientUnitTest` and `Phase5WhiteBoxScanIntegrationTest`.
+  - Hardened offline-target QA execution (`RestAssuredApiRunner` & `PlaywrightUiRunner` catching checked `ConnectException` sneaky-throws from Groovy/RestAssured with regression coverage in `Phase4ApiAndPerfRunnerTest`, `QaAutomationService` exception guard transitioning failed QA runs cleanly out of `RUNNING` to `FAILED`, and `MonitorView.tsx` failure alert banner) and updated `documentation/04-database-architecture.md` to Flyway `V1–V5`.
 
 - **Frontend Developer Security & QA Workbench (`frontend/`):**
   - Extended `frontend/src/api/client.ts` and `GovernanceWorkspace.tsx` with Phase 5 `scans`, `vulnerabilities`, `raw-evidence`, and triage APIs.
@@ -35,9 +36,9 @@
 
 | Check / Suite | Command | Result |
 |---|---|---|
-| QA Engine Checkstyle, Tests & Install | `mvn -f qa-engine/pom.xml -o checkstyle:check test install -B` | Passed (`0` Checkstyle violations; `ui-testing`: 2, `api-testing`: 5, `regression-testing`: 5; `12` passed, `0` failed, `0` skipped) |
+| QA Engine Checkstyle, Tests & Install | `mvn -f qa-engine/pom.xml -o checkstyle:check test install -B` | Passed (`0` Checkstyle violations; `ui-testing`: 2, `api-testing`: 6, `regression-testing`: 5; `13` passed, `0` failed, `0` skipped) |
 | Backend Checkstyle & DB Integration Suite | `mvn -f backend/pom.xml -o checkstyle:check test -B` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`0` Checkstyle violations; `26` passed, `0` failed, `0` skipped across unit, MockMvc, Flyway `V5`, and polyglot DB tests) |
 | Frontend Unit Tests, Lint & Build | `npm.cmd --prefix frontend test && npm.cmd --prefix frontend run lint && npm.cmd --prefix frontend run build` | Passed (Vitest: `2` passed; ESLint: `0` errors; Vite build succeeded) |
 | Python Static Analysis | `uv run --no-sync python -m ruff check .` | Passed (`All checks passed!`) |
-| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`11 passed in 11.11s`, `0` skipped) |
+| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`11 passed in 5.83s`, `0` skipped) |
 | Live 12-Step Chrome E2E (`:5173` -> `:8080` -> `:8000`) | Playwright Headless Chrome + live HTTP git repo | Passed (`CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `HTTP_ERRORS=0`; verified Phase 4 `FULL` QA + screenshot + `BUG-` triage, `REPOSITORY` auto-fill & `WHITE_BOX` auto-selection, SAST/SCA/Gitleaks + MongoDB Raw Evidence switching, severity filter reset, triage lifecycle, and Reports integration) |
