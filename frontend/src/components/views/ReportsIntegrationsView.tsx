@@ -3,7 +3,10 @@ import { CalendarClock, Download, FileBarChart2, Plug, ShieldCheck } from 'lucid
 import {
   type AssessmentSummary,
   type AssetSummary,
+  type BugReportSummary,
   type ProjectSummary,
+  type ScanSummary,
+  type VulnerabilitySummary,
 } from '../../api/client';
 import { INTEGRATION_CATALOG } from '../../data/platformCatalog';
 import { CodeViewer, Panel, StatusBadge } from '../ui/Primitives';
@@ -15,6 +18,9 @@ interface ReportsIntegrationsViewProps {
   projects: ProjectSummary[];
   assets: AssetSummary[];
   assessments: AssessmentSummary[];
+  bugs?: BugReportSummary[];
+  scans?: ScanSummary[];
+  vulnerabilities?: VulnerabilitySummary[];
   onGoToApiKeys: () => void;
 }
 
@@ -25,6 +31,9 @@ export function ReportsIntegrationsView({
   projects,
   assets,
   assessments,
+  bugs = [],
+  scans = [],
+  vulnerabilities = [],
   onGoToApiKeys,
 }: ReportsIntegrationsViewProps) {
   const [reportType, setReportType] = useState<'EXECUTIVE' | 'TECHNICAL' | 'REMEDIATION'>(
@@ -50,18 +59,30 @@ export function ReportsIntegrationsView({
           projectsCount: projects.length,
           assets,
           assessments,
+          scans,
+          qaDefects: bugs,
+          securityVulnerabilities: vulnerabilities,
         },
         null,
         2,
       );
       mime = 'application/json';
     } else {
-      const header = 'assessmentKey,projectKey,assetName,mode,status,triggerSource,categoriesCount';
-      const rows = assessments.map(
+      const header =
+        'recordType,projectKey,keyOrRule,titleOrAsset,severityOrMode,status,locationOrTarget';
+      const assessmentRows = assessments.map(
         (a) =>
-          `${a.assessmentKey},${a.projectKey},"${a.assetName.replace(/"/g, '""')}",${a.mode},${a.status},${a.triggerSource},${a.categories.length}`,
+          `ASSESSMENT,${a.projectKey},${a.assessmentKey},"${a.assetName.replace(/"/g, '""')}",${a.mode},${a.status},"${a.targetUrl.replace(/"/g, '""')}"`,
       );
-      content = [header, ...rows].join('\n');
+      const vulnRows = vulnerabilities.map(
+        (v) =>
+          `VULNERABILITY,${v.projectKey},${v.ruleId ?? v.fingerprint},"${v.title.replace(/"/g, '""')}",${v.severity},${v.status},"${(v.packagePurl ?? v.filePath ?? '').replace(/"/g, '""')}"`,
+      );
+      const bugRows = bugs.map(
+        (b) =>
+          `QA_DEFECT,${b.projectKey},${b.bugKey},"${b.title.replace(/"/g, '""')}",${b.severity},${b.status},${b.caseKey ?? ''}`,
+      );
+      content = [header, ...assessmentRows, ...vulnRows, ...bugRows].join('\n');
       mime = 'text/csv';
     }
     const blob = new Blob([content], { type: mime });
@@ -122,7 +143,7 @@ export function ReportsIntegrationsView({
             </select>
           }
         >
-          <div className="grid gap-3 text-xs sm:grid-cols-3">
+          <div className="grid gap-3 text-xs sm:grid-cols-4">
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
               <p className="text-[10px] uppercase text-[#6E7B88]">Scope &amp; Ownership</p>
               <p className="mt-1 font-mono text-base font-semibold text-[#E6EDF3]">
@@ -130,9 +151,15 @@ export function ReportsIntegrationsView({
               </p>
             </div>
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
-              <p className="text-[10px] uppercase text-[#6E7B88]">Recorded Assessments</p>
+              <p className="text-[10px] uppercase text-[#6E7B88]">Assessments &amp; Scans</p>
               <p className="mt-1 font-mono text-base font-semibold text-[#A3E635]">
-                {assessments.length}
+                {assessments.length} runs · {scans.length} scans
+              </p>
+            </div>
+            <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+              <p className="text-[10px] uppercase text-[#6E7B88]">Persisted Findings</p>
+              <p className="mt-1 font-mono text-base font-semibold text-[#F8FAFC]">
+                {vulnerabilities.length} vulns · {bugs.length} bugs
               </p>
             </div>
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
@@ -150,6 +177,9 @@ export function ReportsIntegrationsView({
                 projectKey: projectKey || 'none',
                 verifiedTargets: authorizedCount,
                 assessmentsRecorded: assessments.length,
+                whiteBoxScansRecorded: scans.length,
+                securityVulnerabilitiesCount: vulnerabilities.length,
+                qaDefectsCount: bugs.length,
                 latestAssessment: assessments[0]?.assessmentKey ?? null,
               },
               null,

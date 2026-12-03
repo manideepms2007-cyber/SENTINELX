@@ -125,7 +125,7 @@ export function AuthPanel({
               </p>
               <p className="mt-1 text-xs font-semibold text-[#E6EDF3]">Multi-Tenant Control Plane</p>
               <p className="mt-0.5 text-[11px] text-[#8B98A5]">
-                Java 21 · Spring Boot 3.5 · Flyway V4 · HS256 JWT + X-API-Key
+                Java 21 · Spring Boot 3.5 · Flyway V5 · HS256 JWT + X-API-Key
               </p>
             </div>
             <div className="rounded-lg border border-[#1F2833] bg-[#10151B] p-3.5">
@@ -134,7 +134,7 @@ export function AuthPanel({
               </p>
               <p className="mt-1 text-xs font-semibold text-[#E6EDF3]">QA Automation Engine</p>
               <p className="mt-0.5 text-[11px] text-[#8B98A5]">
-                Playwright · Selenium · REST Assured · ZAP · Semgrep · AI Triage
+                Playwright · REST Assured · Semgrep · Trivy · Gitleaks
               </p>
             </div>
           </div>

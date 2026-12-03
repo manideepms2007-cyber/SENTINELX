@@ -111,17 +111,30 @@ export function TargetsView({
   async function handleWizardSave() {
     if (!selectedProject) return;
     const savedName = wizName.trim();
+    const trimmedUrl = wizUrl.trim();
+    const trimmedRepo = wizRepoUrl.trim();
+    const effectiveRepo =
+      trimmedRepo || (wizTargetType === 'REPOSITORY' ? trimmedUrl : '');
+    const effectiveUrl = trimmedUrl || effectiveRepo;
+    if (!savedName || !effectiveUrl) return;
+    if (wizTargetType === 'REPOSITORY' && !effectiveRepo) {
+      onError('GitHub / Git Repository URL is required for REPOSITORY targets.');
+      return;
+    }
     try {
       await sentinelApi.registerAsset(token, selectedProject, {
         name: savedName,
         assetType: wizTargetType,
-        baseUrlOrHost: wizUrl.trim(),
+        baseUrlOrHost: effectiveUrl,
         criticality: wizCriticality,
-        repositoryUrl: wizRepoUrl.trim() || undefined,
+        repositoryUrl: effectiveRepo || undefined,
         verificationMethod: wizMethod,
       });
       setWizName('');
       setWizRepoUrl('');
+      setWizTargetType('WEB_APP');
+      setWizUrl('http://localhost:3001');
+      setWizMethod('LOCAL_LAB');
       setWizardStep(1);
       setShowWizard(false);
       await onRefresh();
@@ -133,8 +146,9 @@ export function TargetsView({
 
   async function handleRequestChallenge(asset: AssetSummary) {
     if (!selectedProject) return;
+    const fallbackMethod = asset.assetType === 'REPOSITORY' ? 'GITHUB_APP' : 'LOCAL_LAB';
     const defaultMethod =
-      asset.verificationMethod !== 'ADMIN_APPROVAL' ? asset.verificationMethod : 'LOCAL_LAB';
+      asset.verificationMethod !== 'ADMIN_APPROVAL' ? asset.verificationMethod : fallbackMethod;
     const method = verifyMethodByAsset[asset.id] ?? defaultMethod;
     try {
       const challenge = await sentinelApi.requestVerificationChallenge(
@@ -268,6 +282,16 @@ export function TargetsView({
                     setWizTargetType(opt.val);
                     if (opt.val === 'REPOSITORY') {
                       setWizMethod('GITHUB_APP');
+                      if (wizUrl.trim() === 'http://localhost:3001') {
+                        setWizUrl('');
+                      }
+                    } else {
+                      if (!wizUrl.trim()) {
+                        setWizUrl('http://localhost:3001');
+                      }
+                      if (wizMethod === 'GITHUB_APP') {
+                        setWizMethod('LOCAL_LAB');
+                      }
                     }
                   }}
                   className={`rounded border p-3 text-left text-xs ${
@@ -296,18 +320,23 @@ export function TargetsView({
                 />
               </label>
               <label className="text-xs text-[#9FB0C0]">
-                Endpoint URL or Host
+                {wizTargetType === 'REPOSITORY'
+                  ? 'Live Endpoint URL (Optional — defaults to Repo URL)'
+                  : 'Endpoint URL or Host'}
                 <input
-                  required
+                  required={wizTargetType !== 'REPOSITORY'}
                   value={wizUrl}
                   onChange={(e) => setWizUrl(e.target.value)}
-                  placeholder="http://localhost:3001"
+                  placeholder={wizTargetType === 'REPOSITORY' ? 'http://localhost:3001 (optional)' : 'http://localhost:3001'}
                   className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
                 />
               </label>
               <label className="text-xs text-[#9FB0C0] sm:col-span-2">
-                GitHub Repository URL (Optional for White-box SAST/SCA)
+                {wizTargetType === 'REPOSITORY'
+                  ? 'GitHub / Git Repository URL *'
+                  : 'GitHub Repository URL (Optional for White-box SAST/SCA)'}
                 <input
+                  required={wizTargetType === 'REPOSITORY'}
                   value={wizRepoUrl}
                   onChange={(e) => setWizRepoUrl(e.target.value)}
                   placeholder="https://github.com/org/repo"
@@ -370,7 +399,8 @@ export function TargetsView({
                 safety before saving:
               </p>
               <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px]">
-                Target: <span className="text-[#A3E635]">{wizUrl}</span> ({wizTargetType})
+                Target: <span className="text-[#A3E635]">{wizUrl.trim() || wizRepoUrl.trim() || '(none)'}</span> ({wizTargetType})
+                {wizRepoUrl.trim() && <span className="block text-[#8B98A5]">Repo: {wizRepoUrl.trim()}</span>}
               </div>
             </div>
           )}
@@ -380,12 +410,17 @@ export function TargetsView({
               <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px] text-[#CBD5E1]">
                 <p>Name: {wizName || '(enter name in Step 2)'}</p>
                 <p>Type: {wizTargetType} · Criticality: {wizCriticality}</p>
-                <p>Target: {wizUrl}</p>
+                <p>Target: {wizUrl.trim() || wizRepoUrl.trim() || '(enter URL in Step 2)'}</p>
+                {wizRepoUrl.trim() && <p>Repository: {wizRepoUrl.trim()}</p>}
                 <p>Method: {wizMethod}</p>
               </div>
               <button
                 type="button"
-                disabled={!wizName.trim() || !wizUrl.trim()}
+                disabled={
+                  !wizName.trim() ||
+                  (!wizUrl.trim() && !wizRepoUrl.trim()) ||
+                  (wizTargetType === 'REPOSITORY' && !wizRepoUrl.trim() && !wizUrl.trim())
+                }
                 onClick={() => void handleWizardSave()}
                 className="rounded bg-[#A3E635] px-4 py-2 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
               >
@@ -664,7 +699,9 @@ export function TargetsView({
                         verifyMethodByAsset[asset.id] ??
                         (asset.verificationMethod !== 'ADMIN_APPROVAL'
                           ? asset.verificationMethod
-                          : 'LOCAL_LAB')
+                          : asset.assetType === 'REPOSITORY'
+                            ? 'GITHUB_APP'
+                            : 'LOCAL_LAB')
                       }
                       onChange={(e) =>
                         setVerifyMethodByAsset((prev) => ({

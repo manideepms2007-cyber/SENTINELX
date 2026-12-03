@@ -36,7 +36,7 @@ export function AssessmentsView({
   onError,
 }: AssessmentsViewProps) {
   const [selectedAssetId, setSelectedAssetId] = useState('');
-  const [mode, setMode] = useState<AssessmentMode>('FULL');
+  const [modeOverride, setModeOverride] = useState<AssessmentMode | null>(null);
   const [fullAssessment, setFullAssessment] = useState(!preselectedCategories?.length);
   const [selectedCategories, setSelectedCategories] = useState<string[]>(
     preselectedCategories?.length
@@ -56,6 +56,11 @@ export function AssessmentsView({
       : assets[0]
         ? String(assets[0].id)
         : '';
+  const selectedAsset = assets.find((a) => String(a.id) === effectiveAssetId) ?? null;
+  const effectiveMode: AssessmentMode =
+    modeOverride ?? (selectedAsset?.assetType === 'REPOSITORY' ? 'WHITE_BOX' : 'FULL');
+  const missingRepoForWhiteBox =
+    effectiveMode === 'WHITE_BOX' && (!selectedAsset || !selectedAsset.repositoryUrl);
 
   const filteredRuns = assessments.filter((run) =>
     statusFilter === 'ALL' ? true : run.status === statusFilter,
@@ -116,20 +121,21 @@ export function AssessmentsView({
     event.preventDefault();
     if (!projectKey || !effectiveAssetId) return;
     setBusy(true);
+    let createdPersisted = false;
     try {
       const targetAsset = assets.find((a) => String(a.id) === effectiveAssetId);
       const created = await sentinelApi.createAssessment(token, projectKey, {
         assetId: Number(effectiveAssetId),
-        mode,
+        mode: effectiveMode,
         fullAssessment,
         categories: fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories,
       });
+      createdPersisted = true;
 
-      if (mode === 'WHITE_BOX') {
+      if (effectiveMode === 'WHITE_BOX') {
         const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
           profile: 'SAFE',
         });
-        await onRefresh();
         onStatus(
           `Completed WHITE_BOX assessment ${created.assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
         );
@@ -140,13 +146,12 @@ export function AssessmentsView({
           enableBrowserCapture: true,
         });
         let secNote = '';
-        if (mode === 'FULL' && targetAsset?.repositoryUrl) {
+        if (effectiveMode === 'FULL' && targetAsset?.repositoryUrl) {
           const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
             profile: 'SAFE',
           });
           secNote = ` · ${sec.vulnerabilities?.length ?? 0} security finding(s)`;
         }
-        await onRefresh();
         onStatus(
           `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)${secNote}`,
         );
@@ -154,19 +159,23 @@ export function AssessmentsView({
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Launch failed');
     } finally {
+      if (createdPersisted) {
+        await onRefresh();
+      }
       setBusy(false);
     }
   }
 
   async function handleRetest(assessmentKey: string) {
     setBusy(true);
+    let retestPersisted = false;
     try {
       const retest = await sentinelApi.retestAssessment(token, assessmentKey);
+      retestPersisted = true;
       if (retest.mode === 'WHITE_BOX') {
         const sec = await sentinelApi.executeSecurity(token, retest.assessmentKey, {
           profile: 'SAFE',
         });
-        await onRefresh();
         onStatus(
           `Completed white-box retest ${retest.assessmentKey} (parent ${assessmentKey}): ${sec.vulnerabilities?.length ?? 0} finding(s)`,
         );
@@ -176,17 +185,23 @@ export function AssessmentsView({
           captureScreenshot: true,
           enableBrowserCapture: true,
         });
+        let secNote = '';
         if (retest.mode === 'FULL' && retest.repositoryUrl) {
-          await sentinelApi.executeSecurity(token, retest.assessmentKey, { profile: 'SAFE' });
+          const sec = await sentinelApi.executeSecurity(token, retest.assessmentKey, {
+            profile: 'SAFE',
+          });
+          secNote = ` · ${sec.vulnerabilities?.length ?? 0} security finding(s)`;
         }
-        await onRefresh();
         onStatus(
-          `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed`,
+          `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed${secNote}`,
         );
       }
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
     } finally {
+      if (retestPersisted) {
+        await onRefresh();
+      }
       setBusy(false);
     }
   }
@@ -216,7 +231,10 @@ export function AssessmentsView({
                 <select
                   aria-label="Assessment Target App"
                   value={effectiveAssetId}
-                  onChange={(e) => setSelectedAssetId(e.target.value)}
+                  onChange={(e) => {
+                    setSelectedAssetId(e.target.value);
+                    setModeOverride(null);
+                  }}
                   className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
                 >
                   {assets.length === 0 && <option value="">Onboard a target first</option>}
@@ -232,8 +250,8 @@ export function AssessmentsView({
                 2. Assessment Mode
                 <select
                   aria-label="Assessment Mode"
-                  value={mode}
-                  onChange={(e) => setMode(e.target.value as AssessmentMode)}
+                  value={effectiveMode}
+                  onChange={(e) => setModeOverride(e.target.value as AssessmentMode)}
                   className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
                 >
                   <option value="FULL">FULL (Black-box + White-box)</option>
@@ -261,7 +279,7 @@ export function AssessmentsView({
               <div className="flex items-end">
                 <button
                   type="submit"
-                  disabled={busy || !effectiveAssetId}
+                  disabled={busy || !effectiveAssetId || missingRepoForWhiteBox}
                   className="inline-flex w-full items-center justify-center gap-1.5 rounded bg-[#A3E635] px-4 py-2 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
                 >
                   <Play className="h-3.5 w-3.5" />
@@ -269,6 +287,27 @@ export function AssessmentsView({
                 </button>
               </div>
             </div>
+
+            {selectedAsset && (
+              <p className="font-mono text-[11px] text-[#8B98A5]">
+                Target capabilities:{' '}
+                <span className="text-[#CBD5E1]">{selectedAsset.assetType}</span>
+                {selectedAsset.repositoryUrl ? (
+                  <>
+                    {' · '}
+                    <span className="text-[#A3E635]">
+                      Repo linked ({selectedAsset.repositoryUrl})
+                    </span>
+                  </>
+                ) : effectiveMode === 'WHITE_BOX' ? (
+                  <span className="text-rose-300">
+                    {' · '}Add a repositoryUrl on this asset to execute WHITE_BOX SAST/SCA scans.
+                  </span>
+                ) : (
+                  <span>{' · '}No repositoryUrl attached (runs Phase 4 QA checks only).</span>
+                )}
+              </p>
+            )}
 
             <div className="rounded border border-[#1F2833] bg-[#10151B] p-3">
               <label className="flex items-center gap-2 text-xs font-medium text-[#E6EDF3]">
@@ -368,7 +407,13 @@ export function AssessmentsView({
                     <td className="py-2.5 pr-3">
                       <StatusBadge
                         label={run.status}
-                        tone={run.status === 'COMPLETED' ? 'green' : run.status === 'QUEUED' ? 'cyan' : 'red'}
+                        tone={
+                          run.status === 'COMPLETED'
+                            ? 'green'
+                            : run.status === 'FAILED' || run.status === 'BLOCKED_BY_POLICY'
+                              ? 'red'
+                              : 'cyan'
+                        }
                       />
                       {typeof run.summary?.qaPassed === 'number' && (
                         <span className="mt-1 block font-mono text-[10px] text-[#8B98A5]">

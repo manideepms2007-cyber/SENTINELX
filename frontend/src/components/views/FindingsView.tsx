@@ -212,291 +212,366 @@ export function FindingsView({
         </div>
       </div>
 
-      {!showSamplePreview && activeTab === 'bugs' && filteredBugs.length === 0 && (
-        <EmptyState
-          title="0 persisted QA defects in project"
-          description="Execute a Phase 4 QA assessment in Assessment Center or Live Monitor, or switch to Security Vulnerabilities above."
-        />
-      )}
-
-      {!showSamplePreview && activeTab === 'vulns' && filteredVulns.length === 0 && (
-        <EmptyState
-          title="0 persisted security vulnerabilities in project"
-          description="Run a Phase 5 White-box or Full assessment on a target with repositoryUrl to inspect Semgrep SAST, Trivy SCA, and Gitleaks findings."
-        />
-      )}
-
-      {!showSamplePreview && activeTab === 'vulns' && filteredVulns.length > 0 && (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <Panel
-            title={`Persisted SAST / SCA / Secret Findings (${filteredVulns.length})`}
-            subtitle={`PostgreSQL vulnerabilities for ${projectKey || 'project'}`}
-            className="lg:col-span-5"
-            actions={
-              <select
-                aria-label="Filter vulnerabilities by severity"
-                value={severityFilter}
-                onChange={(e) => setSeverityFilter(e.target.value)}
-                className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[10px] text-[#E6EDF3]"
-              >
-                <option value="ALL">ALL SEVERITIES</option>
-                <option value="CRITICAL">CRITICAL</option>
-                <option value="HIGH">HIGH</option>
-                <option value="MEDIUM">MEDIUM</option>
-                <option value="LOW">LOW</option>
-              </select>
-            }
-          >
-            <div className="space-y-2">
-              {filteredVulns.map((vuln) => (
-                <button
-                  key={vuln.id}
-                  type="button"
-                  onClick={() => setSelectedVulnId(vuln.id)}
-                  className={`w-full rounded border p-3 text-left text-xs ${
-                    activeVuln?.id === vuln.id
-                      ? 'border-[#A3E635]/60 bg-[#1B232D]'
-                      : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-[#A3E635]">
-                      {vuln.scannerName ?? 'SCANNER'} · CVSS {vuln.cvssScore}
-                    </span>
-                    <div className="flex gap-1">
-                      <StatusBadge
-                        label={vuln.severity}
-                        tone={
-                          vuln.severity === 'CRITICAL' || vuln.severity === 'HIGH' ? 'red' : 'amber'
-                        }
-                      />
-                      <StatusBadge
-                        label={vuln.status}
-                        tone={vuln.status === 'RESOLVED' ? 'green' : 'cyan'}
-                      />
-                    </div>
-                  </div>
-                  <p className="mt-1.5 font-medium text-[#F8FAFC]">{vuln.title}</p>
-                  <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
-                    {vuln.filePath ? `${vuln.filePath}:${vuln.lineNumber ?? 1}` : vuln.fingerprint}
-                  </p>
-                </button>
-              ))}
-            </div>
-          </Panel>
-
-          {activeVuln && (
-            <Panel
-              title={activeVuln.title}
-              subtitle={`${activeVuln.scannerName ?? 'SECURITY'} · ${activeVuln.ruleId ?? activeVuln.fingerprint} · CVSS ${activeVuln.cvssScore}`}
-              className="lg:col-span-7"
-              actions={
-                <div className="flex flex-wrap gap-1.5">
-                  {canWrite && (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'TRIAGED')}
-                        className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
-                      >
-                        Triage
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'RESOLVED')}
-                        className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
-                      >
-                        <CheckCircle2 className="h-3 w-3" /> Resolve
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleVulnStatusUpdate(activeVuln, 'FALSE_POSITIVE')}
-                        className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-[#9FB0C0]"
-                      >
-                        False Positive
-                      </button>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onTriggerRetestWorkflow}
-                    className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
+      {!showSamplePreview && activeTab === 'bugs' && (
+        <div className="space-y-4">
+          {bugs.length === 0 ? (
+            <EmptyState
+              title="0 persisted QA defects in project"
+              description="Execute a Phase 4 QA assessment in Assessment Center or Live Monitor, or switch to Security Vulnerabilities above."
+            />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-12">
+              <Panel
+                title={`Persisted QA Defects (${filteredBugs.length})`}
+                subtitle={`PostgreSQL bug_reports for ${projectKey || 'project'}`}
+                className="lg:col-span-5"
+                actions={
+                  <select
+                    aria-label="Filter defects by severity"
+                    value={severityFilter}
+                    onChange={(e) => setSeverityFilter(e.target.value)}
+                    className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[10px] text-[#E6EDF3]"
                   >
-                    <RefreshCw className="h-3 w-3" /> Retest
-                  </button>
-                </div>
-              }
-            >
-              <div className="space-y-3 text-xs">
-                <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
-                  <div className="flex items-center gap-2 text-[10px] uppercase text-[#6E7B88]">
-                    <ShieldAlert className="h-3.5 w-3.5 text-[#A3E635]" /> Security Advisory Details
-                  </div>
-                  <p className="mt-2 whitespace-pre-wrap text-[#CBD5E1]">{activeVuln.description}</p>
-                </div>
-                <div className="grid gap-2 sm:grid-cols-3">
-                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                    <span className="text-[#6E7B88]">Location / PURL</span>
-                    <p className="mt-1 break-all text-[#F8FAFC]">
-                      {activeVuln.packagePurl ??
-                        (activeVuln.filePath
-                          ? `${activeVuln.filePath}:${activeVuln.lineNumber ?? 1}`
-                          : '—')}
-                    </p>
-                  </div>
-                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                    <span className="text-[#6E7B88]">CWE / OWASP</span>
-                    <p className="mt-1 text-[#F8FAFC]">
-                      {activeVuln.cweId ?? '—'} · {activeVuln.owaspCategory ?? '—'}
-                    </p>
-                  </div>
-                  <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                    <span className="text-[#6E7B88]">Fix Target</span>
-                    <p className="mt-1 text-[#F8FAFC]">{activeVuln.fixedVersion ?? 'Code Fix'}</p>
-                  </div>
-                </div>
-                {activeVuln.codeSnippet && (
-                  <CodeViewer
-                    title={`snippet://${activeVuln.filePath ?? 'source'}:${activeVuln.lineNumber ?? 1}`}
-                    code={activeVuln.codeSnippet}
+                    <option value="ALL">ALL SEVERITIES</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="LOW">LOW</option>
+                  </select>
+                }
+              >
+                {filteredBugs.length === 0 ? (
+                  <EmptyState
+                    title={`0 QA defects matching filter (${severityFilter})`}
+                    description="No persisted QA defects match the current severity or search filter."
+                    action={
+                      severityFilter !== 'ALL' ? (
+                        <button
+                          type="button"
+                          onClick={() => setSeverityFilter('ALL')}
+                          className="rounded border border-[#2B3746] px-2.5 py-1 text-xs text-[#CBD5E1] hover:border-[#A3E635]"
+                        >
+                          Reset Severity Filter
+                        </button>
+                      ) : undefined
+                    }
                   />
-                )}
-                {activeVuln.remediation && (
-                  <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-3">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                      <FileCode2 className="h-3.5 w-3.5" /> Recommended Fix
-                    </div>
-                    <p className="mt-1 text-[#CBD5E1]">{activeVuln.remediation}</p>
+                ) : (
+                  <div className="space-y-2">
+                    {filteredBugs.map((bug) => (
+                      <button
+                        key={bug.id}
+                        type="button"
+                        onClick={() => setSelectedBugId(bug.id)}
+                        className={`w-full rounded border p-3 text-left text-xs ${
+                          activeBug?.id === bug.id
+                            ? 'border-[#A3E635]/60 bg-[#1B232D]'
+                            : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] text-[#A3E635]">{bug.bugKey}</span>
+                          <div className="flex gap-1">
+                            <StatusBadge
+                              label={bug.severity}
+                              tone={
+                                bug.severity === 'CRITICAL' || bug.severity === 'HIGH' ? 'red' : 'amber'
+                              }
+                            />
+                            <StatusBadge
+                              label={bug.status}
+                              tone={bug.status === 'VERIFIED' || bug.status === 'CLOSED' ? 'green' : 'cyan'}
+                            />
+                          </div>
+                        </div>
+                        <p className="mt-1.5 font-medium text-[#F8FAFC]">{bug.title}</p>
+                        <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
+                          Case {bug.caseKey ?? 'QA-CHECK'} · {bug.createdAt}
+                        </p>
+                      </button>
+                    ))}
                   </div>
                 )}
-              </div>
-            </Panel>
+              </Panel>
+
+              {activeBug && (
+                <Panel
+                  title={activeBug.title}
+                  subtitle={`${activeBug.bugKey} · ${activeBug.severity} · Case ${activeBug.caseKey ?? 'QA'}`}
+                  className="lg:col-span-7"
+                  actions={
+                    <div className="flex flex-wrap gap-1.5">
+                      {canWrite && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleBugStatusUpdate(activeBug, 'IN_PROGRESS')}
+                            className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
+                          >
+                            In Progress
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleBugStatusUpdate(activeBug, 'VERIFIED')}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3 w-3" /> Verify Fix
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onTriggerRetestWorkflow}
+                        className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Retest
+                      </button>
+                    </div>
+                  }
+                >
+                  <div className="space-y-3 text-xs">
+                    <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+                      <div className="flex items-center gap-2 text-[10px] uppercase text-[#6E7B88]">
+                        <Bug className="h-3.5 w-3.5 text-[#A3E635]" /> Diagnostic Failure Details
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-[#CBD5E1]">{activeBug.description}</p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">Current Status</span>
+                        <p className="mt-1 text-[#F8FAFC]">{activeBug.status}</p>
+                      </div>
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">Reported By</span>
+                        <p className="mt-1 text-[#F8FAFC]">{activeBug.reportedByUsername ?? 'qa-engine'}</p>
+                      </div>
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">Execution ID</span>
+                        <p className="mt-1 text-[#F8FAFC]">{activeBug.testExecutionId ?? '—'}</p>
+                      </div>
+                    </div>
+                  </div>
+                </Panel>
+              )}
+            </div>
           )}
         </div>
       )}
 
-      {!showSamplePreview && activeTab === 'bugs' && filteredBugs.length > 0 && (
-          <div className="grid gap-4 lg:grid-cols-12">
-            <Panel
-              title={`Persisted QA Defects (${filteredBugs.length})`}
-              subtitle={`PostgreSQL bug_reports for ${projectKey || 'project'}`}
-              className="lg:col-span-5"
-              actions={
-                <select
-                  aria-label="Filter defects by severity"
-                  value={severityFilter}
-                  onChange={(e) => setSeverityFilter(e.target.value)}
-                  className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[10px] text-[#E6EDF3]"
-                >
-                  <option value="ALL">ALL SEVERITIES</option>
-                  <option value="CRITICAL">CRITICAL</option>
-                  <option value="HIGH">HIGH</option>
-                  <option value="MEDIUM">MEDIUM</option>
-                  <option value="LOW">LOW</option>
-                </select>
-              }
-            >
-              <div className="space-y-2">
-                {filteredBugs.map((bug) => (
-                  <button
-                    key={bug.id}
-                    type="button"
-                    onClick={() => setSelectedBugId(bug.id)}
-                    className={`w-full rounded border p-3 text-left text-xs ${
-                      activeBug?.id === bug.id
-                        ? 'border-[#A3E635]/60 bg-[#1B232D]'
-                        : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] text-[#A3E635]">{bug.bugKey}</span>
-                      <div className="flex gap-1">
-                        <StatusBadge
-                          label={bug.severity}
-                          tone={
-                            bug.severity === 'CRITICAL' || bug.severity === 'HIGH' ? 'red' : 'amber'
-                          }
-                        />
-                        <StatusBadge
-                          label={bug.status}
-                          tone={bug.status === 'VERIFIED' || bug.status === 'CLOSED' ? 'green' : 'cyan'}
-                        />
-                      </div>
-                    </div>
-                    <p className="mt-1.5 font-medium text-[#F8FAFC]">{bug.title}</p>
-                    <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
-                      Case {bug.caseKey ?? 'QA-CHECK'} · {bug.createdAt}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </Panel>
-
-            {activeBug && (
+      {!showSamplePreview && activeTab === 'vulns' && (
+        <div className="space-y-4">
+          {vulnerabilities.length === 0 ? (
+            <EmptyState
+              title="0 persisted security vulnerabilities in project"
+              description="Run a Phase 5 White-box or Full assessment on a target with repositoryUrl to inspect Semgrep SAST, Trivy SCA, and Gitleaks findings."
+            />
+          ) : (
+            <div className="grid gap-4 lg:grid-cols-12">
               <Panel
-                title={activeBug.title}
-                subtitle={`${activeBug.bugKey} · ${activeBug.severity} · Case ${activeBug.caseKey ?? 'QA'}`}
-                className="lg:col-span-7"
+                title={`Persisted SAST / SCA / Secret Findings (${filteredVulns.length})`}
+                subtitle={`PostgreSQL vulnerabilities for ${projectKey || 'project'}`}
+                className="lg:col-span-5"
                 actions={
-                  <div className="flex flex-wrap gap-1.5">
-                    {canWrite && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleBugStatusUpdate(activeBug, 'IN_PROGRESS')}
-                          className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
-                        >
-                          In Progress
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleBugStatusUpdate(activeBug, 'VERIFIED')}
-                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
-                        >
-                          <CheckCircle2 className="h-3 w-3" /> Verify Fix
-                        </button>
-                      </>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onTriggerRetestWorkflow}
-                      className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
-                    >
-                      <RefreshCw className="h-3 w-3" /> Retest
-                    </button>
-                  </div>
+                  <select
+                    aria-label="Filter vulnerabilities by severity"
+                    value={severityFilter}
+                    onChange={(e) => setSeverityFilter(e.target.value)}
+                    className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[10px] text-[#E6EDF3]"
+                  >
+                    <option value="ALL">ALL SEVERITIES</option>
+                    <option value="CRITICAL">CRITICAL</option>
+                    <option value="HIGH">HIGH</option>
+                    <option value="MEDIUM">MEDIUM</option>
+                    <option value="LOW">LOW</option>
+                    <option value="INFO">INFO</option>
+                  </select>
                 }
               >
-                <div className="space-y-3 text-xs">
-                  <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
-                    <div className="flex items-center gap-2 text-[10px] uppercase text-[#6E7B88]">
-                      <Bug className="h-3.5 w-3.5 text-[#A3E635]" /> Diagnostic Failure Details
-                    </div>
-                    <p className="mt-2 whitespace-pre-wrap text-[#CBD5E1]">{activeBug.description}</p>
+                {filteredVulns.length === 0 ? (
+                  <EmptyState
+                    title={`0 vulnerabilities matching filter (${severityFilter})`}
+                    description="No persisted security findings match the current severity or search filter."
+                    action={
+                      severityFilter !== 'ALL' ? (
+                        <button
+                          type="button"
+                          onClick={() => setSeverityFilter('ALL')}
+                          className="rounded border border-[#2B3746] px-2.5 py-1 text-xs text-[#CBD5E1] hover:border-[#A3E635]"
+                        >
+                          Reset Severity Filter
+                        </button>
+                      ) : undefined
+                    }
+                  />
+                ) : (
+                  <div className="space-y-2">
+                    {filteredVulns.map((vuln) => (
+                      <button
+                        key={vuln.id}
+                        type="button"
+                        onClick={() => setSelectedVulnId(vuln.id)}
+                        className={`w-full rounded border p-3 text-left text-xs ${
+                          activeVuln?.id === vuln.id
+                            ? 'border-[#A3E635]/60 bg-[#1B232D]'
+                            : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] text-[#A3E635]">
+                            {vuln.scannerName ?? 'SCANNER'} · CVSS {vuln.cvssScore}
+                          </span>
+                          <div className="flex gap-1">
+                            <StatusBadge
+                              label={vuln.severity}
+                              tone={
+                                vuln.severity === 'CRITICAL' || vuln.severity === 'HIGH' ? 'red' : 'amber'
+                              }
+                            />
+                            <StatusBadge
+                              label={vuln.status}
+                              tone={
+                                vuln.status === 'RESOLVED'
+                                  ? 'green'
+                                  : vuln.status === 'FALSE_POSITIVE' || vuln.status === 'ACCEPTED_RISK'
+                                    ? 'neutral'
+                                    : vuln.status === 'OPEN'
+                                      ? 'amber'
+                                      : 'cyan'
+                              }
+                            />
+                          </div>
+                        </div>
+                        <p className="mt-1.5 font-medium text-[#F8FAFC]">{vuln.title}</p>
+                        <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
+                          {vuln.filePath ? `${vuln.filePath}:${vuln.lineNumber ?? 1}` : vuln.fingerprint}
+                        </p>
+                      </button>
+                    ))}
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                      <span className="text-[#6E7B88]">Current Status</span>
-                      <p className="mt-1 text-[#F8FAFC]">{activeBug.status}</p>
-                    </div>
-                    <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                      <span className="text-[#6E7B88]">Reported By</span>
-                      <p className="mt-1 text-[#F8FAFC]">{activeBug.reportedByUsername ?? 'qa-engine'}</p>
-                    </div>
-                    <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                      <span className="text-[#6E7B88]">Execution ID</span>
-                      <p className="mt-1 text-[#F8FAFC]">{activeBug.testExecutionId ?? '—'}</p>
-                    </div>
-                  </div>
-                </div>
+                )}
               </Panel>
-            )}
-          </div>
+
+              {activeVuln && (
+                <Panel
+                  title={activeVuln.title}
+                  subtitle={`${activeVuln.scannerName ?? 'SECURITY'} · ${activeVuln.ruleId ?? activeVuln.fingerprint} · CVSS ${activeVuln.cvssScore}`}
+                  className="lg:col-span-7"
+                  actions={
+                    <div className="flex flex-wrap gap-1.5">
+                      {canWrite && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVulnStatusUpdate(activeVuln, 'TRIAGED')}
+                            className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
+                          >
+                            Triage
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVulnStatusUpdate(activeVuln, 'IN_PROGRESS')}
+                            className="rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-300"
+                          >
+                            In Progress
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVulnStatusUpdate(activeVuln, 'RESOLVED')}
+                            className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3 w-3" /> Resolve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVulnStatusUpdate(activeVuln, 'FALSE_POSITIVE')}
+                            className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-[#9FB0C0]"
+                          >
+                            False Positive
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleVulnStatusUpdate(activeVuln, 'ACCEPTED_RISK')}
+                            className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] text-amber-300"
+                          >
+                            Accept Risk
+                          </button>
+                          {activeVuln.status !== 'OPEN' && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleVulnStatusUpdate(activeVuln, 'OPEN')}
+                              className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-[#CBD5E1]"
+                            >
+                              Reopen
+                            </button>
+                          )}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onTriggerRetestWorkflow}
+                        className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
+                      >
+                        <RefreshCw className="h-3 w-3" /> Retest
+                      </button>
+                    </div>
+                  }
+                >
+                  <div className="space-y-3 text-xs">
+                    <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+                      <div className="flex items-center gap-2 text-[10px] uppercase text-[#6E7B88]">
+                        <ShieldAlert className="h-3.5 w-3.5 text-[#A3E635]" /> Security Advisory Details
+                      </div>
+                      <p className="mt-2 whitespace-pre-wrap text-[#CBD5E1]">{activeVuln.description}</p>
+                    </div>
+                    <div className="grid gap-2 sm:grid-cols-3">
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">Location / PURL</span>
+                        <p className="mt-1 break-all text-[#F8FAFC]">
+                          {activeVuln.packagePurl ??
+                            (activeVuln.filePath
+                              ? `${activeVuln.filePath}:${activeVuln.lineNumber ?? 1}`
+                              : '—')}
+                        </p>
+                      </div>
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">CWE / OWASP</span>
+                        <p className="mt-1 text-[#F8FAFC]">
+                          {activeVuln.cweId ?? '—'} · {activeVuln.owaspCategory ?? '—'}
+                        </p>
+                      </div>
+                      <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
+                        <span className="text-[#6E7B88]">Fix Target</span>
+                        <p className="mt-1 text-[#F8FAFC]">{activeVuln.fixedVersion ?? 'Code Fix'}</p>
+                      </div>
+                    </div>
+                    {activeVuln.codeSnippet && (
+                      <CodeViewer
+                        title={`snippet://${activeVuln.filePath ?? 'source'}:${activeVuln.lineNumber ?? 1}`}
+                        code={activeVuln.codeSnippet}
+                      />
+                    )}
+                    {activeVuln.remediation && (
+                      <div className="rounded border border-emerald-500/30 bg-emerald-950/20 p-3">
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                          <FileCode2 className="h-3.5 w-3.5" /> Recommended Fix
+                        </div>
+                        <p className="mt-1 text-[#CBD5E1]">{activeVuln.remediation}</p>
+                      </div>
+                    )}
+                  </div>
+                </Panel>
+              )}
+            </div>
+          )}
+        </div>
       )}
 
       {showSamplePreview && (

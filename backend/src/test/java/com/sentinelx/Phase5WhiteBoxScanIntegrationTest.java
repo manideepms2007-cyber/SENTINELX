@@ -270,6 +270,18 @@ class Phase5WhiteBoxScanIntegrationTest {
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated());
 
+            mockMvc.perform(post("/api/v1/projects/" + projectKey + "/assets")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(Map.of(
+                                    "name", "Unsafe Metadata Repo",
+                                    "assetType", "REPOSITORY",
+                                    "baseUrlOrHost", "https://github.com/sentinelx/safe-host",
+                                    "repositoryUrl", "http://169.254.169.254/secret.git",
+                                    "criticality", "HIGH"))))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.errorCode").value("SCOPE_VIOLATION"));
+
             MvcResult assetRes = mockMvc.perform(post("/api/v1/projects/" + projectKey + "/assets")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                             .contentType(MediaType.APPLICATION_JSON)

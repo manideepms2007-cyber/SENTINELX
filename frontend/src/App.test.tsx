@@ -516,10 +516,16 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
     expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
 
-    // 4. Inspect persisted Phase 4 QA defect + Phase 5 vulnerability + sample findings + Attack Playground
+    // 4. Inspect persisted Phase 4 QA defect + Phase 5 vulnerability + severity filter reset + sample findings + Attack Playground
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
     expect((await screen.findAllByText(/BUG-PHASE401/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Security Vulnerabilities/i }));
+    expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByLabelText('Filter vulnerabilities by severity'), {
+      target: { value: 'CRITICAL' },
+    });
+    expect(await screen.findByText(/0 vulnerabilities matching filter \(CRITICAL\)/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Severity Filter' }));
     expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
     expect(await screen.findByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).toBeInTheDocument();

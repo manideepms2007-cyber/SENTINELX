@@ -188,6 +188,15 @@ public class ProjectGovernanceService {
         }
 
         String normalizedRepoUrl = sanitizeRepositoryUrl(request.repositoryUrl());
+        if (normalizedRepoUrl == null
+                && "REPOSITORY".equalsIgnoreCase(request.assetType())
+                && (normalizedTarget.toLowerCase(Locale.ROOT).startsWith("http://")
+                || normalizedTarget.toLowerCase(Locale.ROOT).startsWith("https://"))) {
+            normalizedRepoUrl = normalizedTarget;
+        }
+        if (normalizedRepoUrl != null) {
+            targetScopeService.validateCandidateTarget(normalizedRepoUrl, "REPOSITORY");
+        }
         String method = (request.verificationMethod() != null && !request.verificationMethod().isBlank())
                 ? request.verificationMethod().trim().toUpperCase(Locale.ROOT)
                 : "ADMIN_APPROVAL";

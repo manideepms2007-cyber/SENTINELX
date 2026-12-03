@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import time
+import tomllib
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -89,19 +90,72 @@ def _is_below(installed: str, threshold: str) -> bool:
     return padded_i < padded_t
 
 
+def _extract_concrete_version(raw: str) -> str | None:
+    cleaned = re.sub(r"^[~^>=<!=\s]+", "", raw.strip())
+    if not cleaned or "${" in cleaned:
+        return None
+    match = re.search(r"\d+(?:\.[A-Za-z0-9_+.-]+)?", cleaned)
+    if not match:
+        return None
+    return match.group(0).split(",", 1)[0].strip()
+
+
 def _parse_requirements(text: str, rel_path: str) -> list[DependencyComponent]:
     comps: list[DependencyComponent] = []
     for idx, line in enumerate(text.splitlines(), start=1):
         stripped = line.split("#", 1)[0].strip()
         if not stripped or stripped.startswith("-"):
             continue
-        match = re.match(r"^([A-Za-z0-9_.-]+)\s*(?:==|>=|~=)\s*([A-Za-z0-9_.*+-]+)", stripped)
+        match = re.match(
+            r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*(?:==|>=|<=|~=|!=|>|<)\s*([^;\s,]+)",
+            stripped,
+        )
         if match:
             name = match.group(1).lower()
-            ver = match.group(2).strip()
-            comps.append(
-                DependencyComponent("pypi", name, ver, f"pkg:pypi/{name}@{ver}", rel_path, idx)
-            )
+            ver = _extract_concrete_version(match.group(2))
+            if ver:
+                comps.append(
+                    DependencyComponent("pypi", name, ver, f"pkg:pypi/{name}@{ver}", rel_path, idx)
+                )
+    return comps
+
+
+def _parse_pyproject_toml(text: str, rel_path: str) -> list[DependencyComponent]:
+    comps: list[DependencyComponent] = []
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return comps
+    project = data.get("project")
+    if not isinstance(project, dict):
+        return comps
+
+    lines = text.splitlines()
+    specifiers: list[str] = []
+    deps = project.get("dependencies")
+    if isinstance(deps, list):
+        specifiers.extend(str(item) for item in deps if isinstance(item, str))
+    opt_deps = project.get("optional-dependencies")
+    if isinstance(opt_deps, dict):
+        for group_items in opt_deps.values():
+            if isinstance(group_items, list):
+                specifiers.extend(str(item) for item in group_items if isinstance(item, str))
+
+    for spec in specifiers:
+        match = re.match(
+            r"^\s*([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*(?:==|>=|<=|~=|!=|>|<)\s*([^;\s,]+)",
+            spec,
+        )
+        if not match:
+            continue
+        name = match.group(1).lower()
+        ver = _extract_concrete_version(match.group(2))
+        if not ver:
+            continue
+        line_num = next((i for i, ln in enumerate(lines, 1) if name in ln.lower()), 1)
+        comps.append(
+            DependencyComponent("pypi", name, ver, f"pkg:pypi/{name}@{ver}", rel_path, line_num)
+        )
     return comps
 
 
@@ -117,10 +171,9 @@ def _parse_package_json(text: str, rel_path: str) -> list[DependencyComponent]:
         if not isinstance(deps, dict):
             continue
         for pkg, raw_ver in deps.items():
-            ver = str(raw_ver).strip()
-            if not re.search(r"\d", ver):
+            clean_ver = _extract_concrete_version(str(raw_ver))
+            if not clean_ver:
                 continue
-            clean_ver = re.sub(r"^[~^>=<\s]+", "", ver)
             line_num = next((i for i, ln in enumerate(lines, 1) if f'"{pkg}"' in ln), 1)
             purl_name = pkg.replace("@", "%40") if pkg.startswith("@") else pkg
             comps.append(
@@ -260,6 +313,8 @@ def run_trivy_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutionR
             continue
         if file_path.name == "requirements.txt":
             dependencies.extend(_parse_requirements(text, rel_path))
+        elif file_path.name == "pyproject.toml":
+            dependencies.extend(_parse_pyproject_toml(text, rel_path))
         elif file_path.name == "package.json":
             dependencies.extend(_parse_package_json(text, rel_path))
         elif file_path.name == "pom.xml":

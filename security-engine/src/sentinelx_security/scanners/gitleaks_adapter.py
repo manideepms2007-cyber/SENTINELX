@@ -166,7 +166,9 @@ def run_gitleaks_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecuti
 
     files_scanned = 0
     findings: list[NormalizedFinding] = []
-    for file_path, rel_path in iter_repository_files(repo_dir, allowed_suffixes=SECRET_SUFFIXES):
+    for file_path, rel_path in iter_repository_files(
+        repo_dir, allowed_suffixes=SECRET_SUFFIXES, exact_names={".env"}
+    ):
         if file_path.name in SKIP_SECRET_FILENAMES:
             continue
         files_scanned += 1

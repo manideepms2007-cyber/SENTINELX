@@ -120,7 +120,21 @@ class ScannerExecutionResult:
     error: str | None = None
 
     def finalized(self) -> ScannerExecutionResult:
-        canonical = json.dumps(self.raw_payload, sort_keys=True, separators=(",", ":"))
+        seen: set[str] = set()
+        unique_findings: list[NormalizedFinding] = []
+        for finding in self.findings:
+            fp = finding.fingerprint or finding.with_fingerprint().fingerprint
+            if fp not in seen:
+                seen.add(fp)
+                unique_findings.append(finding)
+
+        payload = dict(self.raw_payload)
+        if isinstance(payload.get("results"), list) and len(unique_findings) != len(self.findings):
+            payload["results"] = [f.to_dict() for f in unique_findings]
+            if "findings_count" in payload:
+                payload["findings_count"] = len(unique_findings)
+
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         digest = self.payload_sha256 or hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return ScannerExecutionResult(
             scanner=self.scanner,
@@ -129,9 +143,9 @@ class ScannerExecutionResult:
             exit_code=self.exit_code,
             duration_ms=max(0, self.duration_ms),
             files_scanned=self.files_scanned,
-            findings=self.findings,
+            findings=unique_findings,
             dependencies=self.dependencies,
-            raw_payload=self.raw_payload,
+            raw_payload=payload,
             payload_sha256=digest,
             error=self.error,
         )

@@ -168,6 +168,7 @@ public class SecurityScanService {
                     project.getProjectKey(),
                     project.getName(),
                     asset.getId(),
+                    asset.getBaseUrlOrHost(),
                     repoUrl,
                     List.copyOf(authorizedTargets),
                     List.copyOf(assessment.getCategoriesJson()),
@@ -241,20 +242,23 @@ public class SecurityScanService {
                 }
 
                 List<WorkerFinding> findings = run.findings() != null ? run.findings() : List.of();
+                Set<String> seenRunFingerprints = new java.util.HashSet<>();
                 for (WorkerFinding f : findings) {
-                    if ("GITLEAKS".equals(scanner)) {
-                        secretsCount++;
-                    } else if ("TRIVY".equals(scanner)) {
-                        scaCount++;
-                    } else {
-                        sastCount++;
-                    }
                     VulnerabilityEntity savedVuln = upsertVulnerability(project, asset, scan, scanner, f);
-                    graphItems.add(new GraphSyncItem(
-                            savedVuln.getFingerprint(),
-                            savedVuln.getSeverity(),
-                            savedVuln.getTitle(),
-                            savedVuln.getPackagePurl()));
+                    if (seenRunFingerprints.add(savedVuln.getFingerprint())) {
+                        if ("GITLEAKS".equals(scanner)) {
+                            secretsCount++;
+                        } else if ("TRIVY".equals(scanner)) {
+                            scaCount++;
+                        } else {
+                            sastCount++;
+                        }
+                        graphItems.add(new GraphSyncItem(
+                                savedVuln.getFingerprint(),
+                                savedVuln.getSeverity(),
+                                savedVuln.getTitle(),
+                                savedVuln.getPackagePurl()));
+                    }
                 }
                 redisStateService.setScanState(
                         String.valueOf(scan.getId()),
@@ -404,10 +408,8 @@ public class SecurityScanService {
                 summary.put("securityStatus", "FAILED");
                 summary.put("securityError", truncate(nonBlank(errorMessage, "Security worker error"), 300));
                 assessment.setSummaryJson(summary);
-                if ("WHITE_BOX".equals(assessment.getMode())) {
-                    assessment.setStatus("FAILED");
-                    assessment.setCompletedAt(Instant.now());
-                }
+                assessment.setStatus("FAILED");
+                assessment.setCompletedAt(Instant.now());
                 assessmentRepository.saveAndFlush(assessment);
             }
             auditService.recordGuaranteed(
@@ -420,6 +422,12 @@ public class SecurityScanService {
                     ipAddress,
                     Map.of("reason", truncate(nonBlank(errorMessage, "Worker error"), 240)));
         });
+        redisStateService.setAssessmentState(
+                snapshot.assessmentKey(),
+                "FAILED",
+                snapshot.mode(),
+                snapshot.categories().size(),
+                snapshot.projectKey());
     }
 
     private String persistMongoEvidence(
@@ -506,7 +514,7 @@ public class SecurityScanService {
         try {
             String assetKey = "ASSET-" + snapshot.assetId();
             assetGraphService.upsertApplicationAndAsset(
-                    snapshot.projectKey(), snapshot.projectName(), assetKey, snapshot.repositoryUrl(), true);
+                    snapshot.projectKey(), snapshot.projectName(), assetKey, snapshot.baseUrlOrHost(), true);
             for (GraphSyncItem item : items) {
                 assetGraphService.linkAssetVulnerability(assetKey, item.fingerprint(), item.severity(), item.title());
                 if (item.packagePurl() != null && !item.packagePurl().isBlank()) {
@@ -656,6 +664,7 @@ public class SecurityScanService {
             String projectKey,
             String projectName,
             Long assetId,
+            String baseUrlOrHost,
             String repositoryUrl,
             List<String> authorizedTargets,
             List<String> categories,

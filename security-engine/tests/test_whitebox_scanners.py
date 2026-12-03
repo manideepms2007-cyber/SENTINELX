@@ -40,7 +40,18 @@ def _create_sample_repo_tree(root: Path) -> None:
     (root / "deploy.yaml").write_text("securityContext:\n  privileged: true\n", encoding="utf-8")
     (root / "requirements.txt").write_text("pyyaml==5.3.1\nfastapi==0.115.0\n", encoding="utf-8")
     (root / "package.json").write_text(
-        '{"name": "demo", "dependencies": {"lodash": "4.17.15", "react": "19.0.0"}}\n',
+        '{"name": "demo", "dependencies": {'
+        '"lodash": "4.17.15", "minimist": ">=1.2.0 <2.0.0", "react": "19.0.0"}}\n',
+        encoding="utf-8",
+    )
+    (root / "pyproject.toml").write_text(
+        """[project]
+name = "sample-subproject"
+version = "0.1.0"
+dependencies = [
+    "urllib3[brotli]==1.26.18",
+]
+""",
         encoding="utf-8",
     )
     (root / "pom.xml").write_text(
@@ -58,7 +69,9 @@ def _create_sample_repo_tree(root: Path) -> None:
         encoding="utf-8",
     )
     fake_aws = "AKIA" + "9988776655443322"
+    fake_gh = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
     (root / "config.py").write_text(f'AWS_KEY = "{fake_aws}"\n', encoding="utf-8")
+    (root / ".env").write_text(f"GH_PAT={fake_gh}\n", encoding="utf-8")
     (root / ".env.example").write_text("AWS_KEY=CHANGE_ME_LOCAL\n", encoding="utf-8")
 
 
@@ -81,22 +94,36 @@ def test_whitebox_scanners_detect_sast_sca_config_and_redact_secrets(tmp_path: P
     cves = {f.rule_id for f in trivy_res.findings}
     assert "CVE-2020-14343" in cves
     assert "CVE-2021-23337" in cves
+    assert "CVE-2021-44906" in cves
+    assert "CVE-2023-45803" in cves
     assert "CVE-2021-44228" in cves
     assert any(d.purl == "pkg:npm/lodash@4.17.15" for d in trivy_res.dependencies)
+    assert any(d.purl == "pkg:npm/minimist@1.2.0" for d in trivy_res.dependencies)
     assert any(d.purl == "pkg:pypi/pyyaml@5.3.1" for d in trivy_res.dependencies)
+    assert any(d.purl == "pkg:pypi/urllib3@1.26.18" for d in trivy_res.dependencies)
     assert any(
         d.purl == "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"
         for d in trivy_res.dependencies
     )
 
     gitleaks_res = by_scanner["GITLEAKS"]
-    assert len(gitleaks_res.findings) == 1
-    secret_finding = gitleaks_res.findings[0]
-    assert secret_finding.rule_id == "gitleaks.aws-access-token"
+    assert len(gitleaks_res.findings) == 2
+    by_rule = {f.rule_id: f for f in gitleaks_res.findings}
     raw_secret = "AKIA" + "9988776655443322"
-    assert raw_secret not in secret_finding.description
-    assert raw_secret not in (secret_finding.code_snippet or "")
-    assert "****3322" in secret_finding.description
+    raw_gh = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    assert raw_secret not in by_rule["gitleaks.aws-access-token"].description
+    assert raw_secret not in (by_rule["gitleaks.aws-access-token"].code_snippet or "")
+    assert "****3322" in by_rule["gitleaks.aws-access-token"].description
+    assert raw_gh not in by_rule["gitleaks.github-pat"].description
+    assert by_rule["gitleaks.github-pat"].file_path == ".env"
+
+
+def test_whitebox_scanners_deduplicate_same_line_fingerprints(tmp_path: Path) -> None:
+    (tmp_path / "dup.py").write_text("x = eval('1') + eval('2')\n", encoding="utf-8")
+    results = run_whitebox_scanners(tmp_path, scanners=["SEMGREP"], prefer_cli=False)
+    assert len(results) == 1
+    assert len(results[0].findings) == 1
+    assert results[0].raw_payload["findings_count"] == 1
 
 
 def test_repo_ingestion_blocks_unsafe_paths_and_urls(tmp_path: Path) -> None:

@@ -300,9 +300,9 @@ export function OverviewView({
                     tone={
                       run.status === 'COMPLETED'
                         ? 'green'
-                        : run.status === 'QUEUED'
-                          ? 'cyan'
-                          : 'red'
+                        : run.status === 'FAILED' || run.status === 'BLOCKED_BY_POLICY'
+                          ? 'red'
+                          : 'cyan'
                     }
                   />
                 </button>

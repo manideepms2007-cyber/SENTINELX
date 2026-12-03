@@ -10,8 +10,9 @@
   - Added fail-closed repository ingestion (`sentinelx_security/repo_ingestion.py`) enforcing HTTP/HTTPS-only schemes, anti-credential/metadata/SSRF validation via `AllowlistGuard`, `--depth 1` cloning with dumb-HTTP fallback and read-only Windows `.git` cleanup, and bounded local path sandboxing (`allowed_local_root`).
   - Implemented normalized SAST, SCA, Secret, and Configuration adapters (`sentinelx_security/scanners/`):
     - `semgrep_adapter.py`: Invokes `semgrep` CLI when present or runs Python AST (`eval`/`exec`/`pickle`/`yaml.load`/`subprocess shell=True`/formatted SQL/`hashlib`) + JS/Java/Dockerfile/YAML/Spring configuration static checks.
-    - `trivy_adapter.py`: Invokes `trivy` CLI when present or parses `requirements.txt`, `package.json`, and `pom.xml` (including Maven `<properties>` interpolation) to generate PURL SBOM components and match CVE advisories.
-    - `gitleaks_adapter.py`: Invokes `gitleaks` CLI when present or detects high-confidence AWS/GitHub/Stripe/Slack/PEM keys while masking all credentials (`redact_secret`) prior to persistence.
+    - `trivy_adapter.py`: Invokes `trivy` CLI when present or parses `requirements.txt`, `pyproject.toml`, `package.json`, and `pom.xml` (including Maven `<properties>` interpolation) to generate clean PURL SBOM components and match CVE advisories.
+    - `gitleaks_adapter.py`: Invokes `gitleaks` CLI when present or detects high-confidence AWS/GitHub/Stripe/Slack/PEM keys (including committed `.env` files while skipping `.env.example`) with mandatory `redact_secret` masking prior to persistence.
+    - `models.py`: Deduplicates normalized findings by `fingerprint` inside `ScannerExecutionResult.finalized()` so scanner counts and PostgreSQL upserts stay strictly 1-to-1.
   - Added `POST /api/v1/scans/whitebox` in `sentinelx_security/app.py` and updated `/api/v1/engines` (`vulnerability-scanner` `ACTIVE`), covered by `security-engine/tests/test_whitebox_scanners.py` (including real local HTTP git cloning).
 
 - **Polyglot Schemas & Control Plane Orchestration (`database/` & `backend/`):**
@@ -38,5 +39,5 @@
 | Backend Checkstyle & DB Integration Suite | `mvn -f backend/pom.xml -o checkstyle:check test -B` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`0` Checkstyle violations; `26` passed, `0` failed, `0` skipped across unit, MockMvc, Flyway `V5`, and polyglot DB tests) |
 | Frontend Unit Tests, Lint & Build | `npm.cmd --prefix frontend test && npm.cmd --prefix frontend run lint && npm.cmd --prefix frontend run build` | Passed (Vitest: `2` passed; ESLint: `0` errors; Vite build succeeded) |
 | Python Static Analysis | `uv run --no-sync python -m ruff check .` | Passed (`All checks passed!`) |
-| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`10` passed in `5.60s`) |
-| Live 12-Step Chrome E2E (`:5173` -> `:8080` -> `:8000`) | Playwright Headless Chrome + live HTTP git repo | Passed (`CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `HTTP_ERRORS=0`; verified Phase 4 `FULL` QA + PNG screenshot + `BUG-` triage and Phase 5 `WHITE_BOX` SAST/SCA/Gitleaks scan + MongoDB Raw Evidence + `CVE` triage) |
+| Python Unit, HTTP Git Clone & Polyglot Suite | `uv run --no-sync python -m pytest -v` (`SENTINELX_DB_INTEGRATION=true`) | Passed (`11 passed in 11.11s`, `0` skipped) |
+| Live 12-Step Chrome E2E (`:5173` -> `:8080` -> `:8000`) | Playwright Headless Chrome + live HTTP git repo | Passed (`CONSOLE_ERRORS=0`, `PAGE_ERRORS=0`, `HTTP_ERRORS=0`; verified Phase 4 `FULL` QA + screenshot + `BUG-` triage, `REPOSITORY` auto-fill & `WHITE_BOX` auto-selection, SAST/SCA/Gitleaks + MongoDB Raw Evidence switching, severity filter reset, triage lifecycle, and Reports integration) |

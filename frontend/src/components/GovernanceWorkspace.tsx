@@ -496,6 +496,9 @@ export function GovernanceWorkspace({
           projects={projects}
           assets={visibleAssets}
           assessments={visibleAssessments}
+          bugs={visibleBugs}
+          scans={visibleScans}
+          vulnerabilities={visibleVulnerabilities}
           onGoToApiKeys={() => setActiveView('settings')}
         />
       )}

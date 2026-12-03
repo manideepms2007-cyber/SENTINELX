@@ -129,6 +129,11 @@ class IngestedRepository:
             raise RepositoryIngestionError(
                 f"Timed out cloning repository from {host}"
             ) from exc
+        except OSError as exc:
+            self._cleanup()
+            raise RepositoryIngestionError(
+                f"Failed executing git clone for {host}: {exc}"
+            ) from exc
 
         if completed.returncode != 0 or not dest.is_dir():
             stderr = (completed.stderr or completed.stdout or "").strip()

@@ -44,19 +44,26 @@ export function MonitorView({
 
   const activeRun =
     assessments.find((a) => a.assessmentKey === selectedAssessmentKey) ?? assessments[0];
+  const activeRunKey = activeRun?.assessmentKey ?? '';
+  const activeRunStatus = activeRun?.status ?? '';
+  const activeRunCompletedAt = activeRun?.completedAt ?? '';
   const activeQaResult =
     activeRun && qaResult?.assessment.assessmentKey === activeRun.assessmentKey ? qaResult : null;
   const activeSecResult =
     activeRun && secResult?.assessment.assessmentKey === activeRun.assessmentKey ? secResult : null;
+  const activeRawEvidence =
+    rawEvidence && activeSecResult?.scans.some((s) => s.id === rawEvidence.scanId)
+      ? rawEvidence
+      : null;
 
   useEffect(() => {
-    if (!activeRun) {
+    if (!activeRunKey) {
       return;
     }
     let active = true;
     Promise.allSettled([
-      sentinelApi.getQaResults(token, activeRun.assessmentKey),
-      sentinelApi.getSecurityResults(token, activeRun.assessmentKey),
+      sentinelApi.getQaResults(token, activeRunKey),
+      sentinelApi.getSecurityResults(token, activeRunKey),
     ]).then(([qaRes, secRes]) => {
       if (!active) return;
       if (qaRes.status === 'fulfilled') {
@@ -69,7 +76,7 @@ export function MonitorView({
     return () => {
       active = false;
     };
-  }, [activeRun, token]);
+  }, [activeRunCompletedAt, activeRunKey, activeRunStatus, token]);
 
   useEffect(() => {
     return () => {
@@ -167,7 +174,8 @@ export function MonitorView({
             Live Assessment Monitor
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Inspect Phase 4 QA execution results, screenshots, latencies, and audit telemetry.
+            Inspect Phase 4 QA checks, screenshots, Phase 5 SAST/SCA scans, MongoDB evidence, and
+            audit telemetry.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -225,43 +233,91 @@ export function MonitorView({
               <div className="mt-1">
                 <StatusBadge
                   label={activeRun.status}
-                  tone={activeRun.status === 'COMPLETED' ? 'green' : 'cyan'}
+                  tone={
+                    activeRun.status === 'COMPLETED'
+                      ? 'green'
+                      : activeRun.status === 'FAILED' || activeRun.status === 'BLOCKED_BY_POLICY'
+                        ? 'red'
+                        : 'cyan'
+                  }
                 />
               </div>
               <p className="mt-1 font-mono text-[10px] text-[#8B98A5]">
                 {activeRun.categories.length} categories configured
               </p>
             </div>
-            <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
-              <p className="text-[10px] uppercase text-[#6E7B88]">QA Execution Checks</p>
-              <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
-                {activeQaResult
-                  ? `${activeQaResult.passedCount} Pass / ${activeQaResult.failedCount} Fail`
-                  : 'Pending Run'}
-              </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
-                {activeQaResult
-                  ? `${activeQaResult.bugs.length} defect(s) logged`
-                  : 'Trigger Run QA Engine'}
-              </p>
-            </div>
-            <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
-              <p className="text-[10px] uppercase text-[#6E7B88]">Latency &amp; A11y Score</p>
-              <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
-                {activeQaResult
-                  ? `${activeQaResult.p95LatencyMs}ms p95 · ${activeQaResult.accessibilityScore}/100`
-                  : '—'}
-              </p>
-              <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
-                {activeQaResult ? `Total ${activeQaResult.totalDurationMs}ms` : 'Phase 4 telemetry'}
-              </p>
-            </div>
+            {activeRun.mode === 'WHITE_BOX' ? (
+              <>
+                <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
+                  <p className="text-[10px] uppercase text-[#6E7B88]">White-Box Scanners &amp; Deps</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
+                    {activeSecResult
+                      ? `${activeSecResult.scans.length} Scanners · ${activeSecResult.totalDependencies} Deps`
+                      : 'Pending Scan'}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                    {activeSecResult
+                      ? `${activeSecResult.vulnerabilities.length} persisted finding(s)`
+                      : 'Trigger Run SAST/SCA'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
+                  <p className="text-[10px] uppercase text-[#6E7B88]">SAST · SCA · Secrets</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
+                    {activeSecResult
+                      ? `${activeSecResult.sastCount} / ${activeSecResult.scaCount} / ${activeSecResult.secretsCount}`
+                      : '—'}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                    Phase 5 white-box telemetry
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
+                  <p className="text-[10px] uppercase text-[#6E7B88]">QA Execution Checks</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
+                    {activeQaResult
+                      ? `${activeQaResult.passedCount} Pass / ${activeQaResult.failedCount} Fail`
+                      : 'Pending Run'}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                    {activeQaResult
+                      ? `${activeQaResult.bugs.length} defect(s) logged`
+                      : 'Trigger Run QA Engine'}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#1F2833] bg-[#151B22] p-3.5">
+                  <p className="text-[10px] uppercase text-[#6E7B88]">Latency &amp; A11y Score</p>
+                  <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
+                    {activeQaResult
+                      ? `${activeQaResult.p95LatencyMs}ms p95 · ${activeQaResult.accessibilityScore}/100`
+                      : '—'}
+                  </p>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                    {activeQaResult ? `Total ${activeQaResult.totalDurationMs}ms` : 'Phase 4 telemetry'}
+                  </p>
+                </div>
+              </>
+            )}
           </div>
 
-          <Panel
-            title="Executed QA Checks & Screenshot Evidence"
-            subtitle={`Persisted test_executions for ${activeRun.assessmentKey}`}
-          >
+          {activeRun.summary?.securityStatus === 'FAILED' &&
+            typeof activeRun.summary.securityError === 'string' && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
+              >
+                Phase 5 Security Worker Error: {activeRun.summary.securityError}
+              </div>
+            )}
+
+          {activeRun.mode !== 'WHITE_BOX' && (
+            <Panel
+              title="Executed QA Checks & Screenshot Evidence"
+              subtitle={`Persisted test_executions for ${activeRun.assessmentKey}`}
+            >
             {!activeQaResult || activeQaResult.executions.length === 0 ? (
               <EmptyState
                 title="No QA test executions recorded yet"
@@ -338,7 +394,8 @@ export function MonitorView({
                 </table>
               </div>
             )}
-          </Panel>
+            </Panel>
+          )}
 
           {previewObjectUrl && (
             <Panel
@@ -365,69 +422,80 @@ export function MonitorView({
             </Panel>
           )}
 
-          {activeSecResult && activeSecResult.scans.length > 0 && (
+          {(activeRun.mode !== 'BLACK_BOX' && (activeSecResult?.scans.length || activeRun.repositoryUrl)) && (
             <Panel
-              title={`White-Box SAST, SCA & Secret Scans (${activeSecResult.scans.length})`}
-              subtitle={`SAST: ${activeSecResult.sastCount} · SCA: ${activeSecResult.scaCount} · Secrets: ${activeSecResult.secretsCount} · Deps: ${activeSecResult.totalDependencies}`}
+              title={`White-Box SAST, SCA & Secret Scans (${activeSecResult?.scans.length ?? 0})`}
+              subtitle={
+                activeSecResult
+                  ? `SAST: ${activeSecResult.sastCount} · SCA: ${activeSecResult.scaCount} · Secrets: ${activeSecResult.secretsCount} · Deps: ${activeSecResult.totalDependencies}`
+                  : `Persisted white-box scans for ${activeRun.assessmentKey}`
+              }
             >
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
-                      <th className="py-2 pr-3">Scanner</th>
-                      <th className="py-2 pr-3">Type</th>
-                      <th className="py-2 pr-3">Profile</th>
-                      <th className="py-2 pr-3">Status</th>
-                      <th className="py-2 pr-3">Mongo Evidence ID</th>
-                      <th className="py-2 text-right">Evidence</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1F2833]">
-                    {activeSecResult.scans.map((scan) => (
-                      <tr key={scan.id} className="hover:bg-[#10151B]">
-                        <td className="py-2 pr-3 font-mono font-semibold text-[#A3E635]">
-                          {scan.scannerName}
-                        </td>
-                        <td className="py-2 pr-3">
-                          <StatusBadge label={scan.scanType} tone="cyan" />
-                        </td>
-                        <td className="py-2 pr-3 font-mono text-[11px] text-[#9FB0C0]">
-                          {scan.profile}
-                        </td>
-                        <td className="py-2 pr-3">
-                          <StatusBadge
-                            label={scan.status}
-                            tone={scan.status === 'COMPLETED' ? 'green' : 'amber'}
-                          />
-                        </td>
-                        <td className="py-2 pr-3 font-mono text-[10px] text-[#8B98A5]">
-                          {scan.rawEvidenceDocId ?? '—'}
-                        </td>
-                        <td className="py-2 text-right">
-                          {scan.rawEvidenceDocId ? (
-                            <button
-                              type="button"
-                              onClick={() => void handleInspectRawEvidence(scan.id)}
-                              className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
-                            >
-                              <FileCode2 className="h-3 w-3 text-[#A3E635]" /> Raw Evidence
-                            </button>
-                          ) : (
-                            <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
-                          )}
-                        </td>
+              {!activeSecResult || activeSecResult.scans.length === 0 ? (
+                <EmptyState
+                  title="No white-box scans recorded yet"
+                  description="Click Run SAST/SCA above to execute Semgrep, Trivy, and Gitleaks against this target repository."
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
+                        <th className="py-2 pr-3">Scanner</th>
+                        <th className="py-2 pr-3">Type</th>
+                        <th className="py-2 pr-3">Profile</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 pr-3">Mongo Evidence ID</th>
+                        <th className="py-2 text-right">Evidence</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-[#1F2833]">
+                      {activeSecResult.scans.map((scan) => (
+                        <tr key={scan.id} className="hover:bg-[#10151B]">
+                          <td className="py-2 pr-3 font-mono font-semibold text-[#A3E635]">
+                            {scan.scannerName}
+                          </td>
+                          <td className="py-2 pr-3">
+                            <StatusBadge label={scan.scanType} tone="cyan" />
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[11px] text-[#9FB0C0]">
+                            {scan.profile}
+                          </td>
+                          <td className="py-2 pr-3">
+                            <StatusBadge
+                              label={scan.status}
+                              tone={scan.status === 'COMPLETED' ? 'green' : 'amber'}
+                            />
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[10px] text-[#8B98A5]">
+                            {scan.rawEvidenceDocId ?? '—'}
+                          </td>
+                          <td className="py-2 text-right">
+                            {scan.rawEvidenceDocId ? (
+                              <button
+                                type="button"
+                                onClick={() => void handleInspectRawEvidence(scan.id)}
+                                className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
+                              >
+                                <FileCode2 className="h-3 w-3 text-[#A3E635]" /> Raw Evidence
+                              </button>
+                            ) : (
+                              <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </Panel>
           )}
 
-          {rawEvidence && (
+          {activeRawEvidence && (
             <Panel
-              title={`MongoDB Raw Scanner Evidence — ${rawEvidence.scannerName} (Scan #${rawEvidence.scanId})`}
-              subtitle={`SHA-256: ${rawEvidence.payloadSha256} · Schema v${rawEvidence.schemaVersion}`}
+              title={`MongoDB Raw Scanner Evidence — ${activeRawEvidence.scannerName} (Scan #${activeRawEvidence.scanId})`}
+              subtitle={`SHA-256: ${activeRawEvidence.payloadSha256} · Schema v${activeRawEvidence.schemaVersion}`}
               actions={
                 <button
                   type="button"
@@ -439,8 +507,8 @@ export function MonitorView({
               }
             >
               <CodeViewer
-                title={`mongodb://scanner_outputs/${rawEvidence.scanId}/${rawEvidence.scannerName}`}
-                code={JSON.stringify(rawEvidence.rawPayload, null, 2)}
+                title={`mongodb://scanner_outputs/${activeRawEvidence.scanId}/${activeRawEvidence.scannerName}`}
+                code={JSON.stringify(activeRawEvidence.rawPayload, null, 2)}
               />
             </Panel>
           )}
