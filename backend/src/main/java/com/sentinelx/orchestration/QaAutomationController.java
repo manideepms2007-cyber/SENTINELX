@@ -9,6 +9,7 @@ import com.sentinelx.orchestration.dto.QaDtos.UpdateBugStatusRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -58,6 +59,18 @@ public class QaAutomationController {
         byte[] bytes = qaAutomationService.loadScreenshotBytes(assessmentKey, fileName, principal);
         return ResponseEntity.ok()
                 .contentType(MediaType.IMAGE_PNG)
+                .body(bytes);
+    }
+
+    @GetMapping(value = "/assessments/{assessmentKey}/traces/{fileName}", produces = "application/zip")
+    public ResponseEntity<byte[]> getTrace(
+            @PathVariable String assessmentKey,
+            @PathVariable String fileName,
+            @AuthenticationPrincipal SentinelUserPrincipal principal) {
+        byte[] bytes = qaAutomationService.loadTraceBytes(assessmentKey, fileName, principal);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
+                .contentType(MediaType.parseMediaType("application/zip"))
                 .body(bytes);
     }
 

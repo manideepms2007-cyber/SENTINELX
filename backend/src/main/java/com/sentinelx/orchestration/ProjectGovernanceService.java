@@ -12,6 +12,7 @@ import com.sentinelx.orchestration.dto.ScopeDtos.CreateProjectRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.ProjectSummary;
 import com.sentinelx.orchestration.dto.ScopeDtos.RegisterAssetRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.ScopeValidationResponse;
+import com.sentinelx.orchestration.dto.ScopeDtos.TargetDiscoverySummary;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerificationChallengeRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerificationChallengeResponse;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerifyAssetOwnershipRequest;
@@ -57,6 +58,7 @@ public class ProjectGovernanceService {
     private final TargetScopeService targetScopeService;
     private final TenantAccessService tenantAccessService;
     private final OwnershipProofVerifier ownershipProofVerifier;
+    private final SecurityEngineClient securityEngineClient;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public ProjectGovernanceService(
@@ -70,7 +72,22 @@ public class ProjectGovernanceService {
             TenantAccessService tenantAccessService) {
         this(projectRepository, assetRepository, userRepository, redisStateService,
                 assetGraphService, auditService, targetScopeService, tenantAccessService,
-                new OwnershipProofVerifier());
+                new OwnershipProofVerifier(), null);
+    }
+
+    public ProjectGovernanceService(
+            ProjectRepository projectRepository,
+            AssetRepository assetRepository,
+            UserRepository userRepository,
+            RedisStateService redisStateService,
+            AssetGraphService assetGraphService,
+            AuditService auditService,
+            TargetScopeService targetScopeService,
+            TenantAccessService tenantAccessService,
+            OwnershipProofVerifier ownershipProofVerifier) {
+        this(projectRepository, assetRepository, userRepository, redisStateService,
+                assetGraphService, auditService, targetScopeService, tenantAccessService,
+                ownershipProofVerifier, null);
     }
 
     @Autowired
@@ -83,7 +100,8 @@ public class ProjectGovernanceService {
             AuditService auditService,
             TargetScopeService targetScopeService,
             TenantAccessService tenantAccessService,
-            OwnershipProofVerifier ownershipProofVerifier) {
+            OwnershipProofVerifier ownershipProofVerifier,
+            SecurityEngineClient securityEngineClient) {
         this.projectRepository = projectRepository;
         this.assetRepository = assetRepository;
         this.userRepository = userRepository;
@@ -95,6 +113,7 @@ public class ProjectGovernanceService {
         this.ownershipProofVerifier = ownershipProofVerifier != null
                 ? ownershipProofVerifier
                 : new OwnershipProofVerifier();
+        this.securityEngineClient = securityEngineClient;
     }
 
     @Transactional(readOnly = true)
@@ -509,6 +528,72 @@ public class ProjectGovernanceService {
                     + " and verify.";
             default -> "Confirm loopback lab ownership token '" + token + "' for local target " + baseUrlOrHost + ".";
         };
+    }
+
+    public TargetDiscoverySummary discoverPreviewStack(
+            String projectKey,
+            String rawTargetUrl,
+            boolean hasRepositoryUrl,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        ProjectEntity project = findProjectOrThrow(projectKey);
+        String targetUrl = normalizeTargetDiscoveryUrl(rawTargetUrl);
+        targetScopeService.assertAuthorized(targetUrl, project.getProjectKey(), principal, ipAddress);
+        return executeTargetDiscovery(project, null, targetUrl, hasRepositoryUrl);
+    }
+
+    public TargetDiscoverySummary discoverAssetStack(
+            String projectKey,
+            Long assetId,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        ProjectEntity project = findProjectOrThrow(projectKey);
+        AssetEntity asset = findAssetOrThrow(project, assetId);
+        String targetUrl = normalizeTargetDiscoveryUrl(asset.getBaseUrlOrHost());
+        targetScopeService.assertAuthorized(targetUrl, project.getProjectKey(), principal, ipAddress);
+        boolean hasRepo = asset.getRepositoryUrl() != null && !asset.getRepositoryUrl().isBlank();
+        return executeTargetDiscovery(project, asset.getId(), targetUrl, hasRepo);
+    }
+
+    private TargetDiscoverySummary executeTargetDiscovery(
+            ProjectEntity project,
+            Long assetId,
+            String targetUrl,
+            boolean hasRepositoryUrl) {
+        if (securityEngineClient == null) {
+            throw new IllegalStateException("SecurityEngineClient is not configured for target discovery");
+        }
+        String normalizedProjectKey = project.getProjectKey();
+        List<String> authorizedTargets = assetRepository.findByProjectIdAndAuthorizedTrue(project.getId())
+                .stream()
+                .map(AssetEntity::getBaseUrlOrHost)
+                .toList();
+        SecurityEngineClient.TargetDiscoveryResponse response = securityEngineClient.discoverTarget(
+                targetUrl, authorizedTargets, hasRepositoryUrl);
+        return new TargetDiscoverySummary(
+                normalizedProjectKey,
+                assetId,
+                response.targetUrl(),
+                response.reachable(),
+                response.httpStatus(),
+                response.pageTitle(),
+                response.detectedStack() == null ? List.of() : response.detectedStack(),
+                response.discoveredRoutes() == null ? List.of() : response.discoveredRoutes(),
+                response.apiEndpoints() == null ? List.of() : response.apiEndpoints(),
+                response.forms() == null ? 0 : response.forms().size(),
+                response.authDetected(),
+                response.authSignals() == null ? List.of() : response.authSignals(),
+                response.recommendedMode(),
+                response.recommendedCategories() == null ? List.of() : response.recommendedCategories(),
+                response.limitations() == null ? List.of() : response.limitations());
+    }
+
+    private static String normalizeTargetDiscoveryUrl(String raw) {
+        String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.contains("://")) {
+            return trimmed;
+        }
+        return "http://" + trimmed;
     }
 
     private static ProjectSummary toProjectSummary(ProjectEntity project) {

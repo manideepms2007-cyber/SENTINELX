@@ -7,6 +7,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
 import com.microsoft.playwright.Route;
+import com.microsoft.playwright.Tracing;
 import com.microsoft.playwright.options.LoadState;
 import java.awt.Color;
 import java.awt.Font;
@@ -64,6 +65,20 @@ public final class PlaywrightUiRunner {
      * Runs UI verification against an authorized target URL and saves screenshot evidence if requested.
      */
     public UiProbeResult inspect(String targetUrl, Path screenshotOutputFile) {
+        Path traceFile = config.captureTrace() && screenshotOutputFile != null
+                ? defaultTracePath(screenshotOutputFile)
+                : null;
+        return inspectJourney(targetUrl, screenshotOutputFile, traceFile, List.of());
+    }
+
+    /**
+     * Executes multi-step browser journey instructions with optional Playwright .zip trace capture.
+     */
+    public UiProbeResult inspectJourney(
+            String targetUrl,
+            Path screenshotOutputFile,
+            Path traceOutputFile,
+            List<UiJourneyStep> journeySteps) {
         scopeValidator.accept(targetUrl);
         long startNanos = System.nanoTime();
         if (!config.enableBrowserCapture()) {
@@ -74,23 +89,52 @@ public final class PlaywrightUiRunner {
                     "Browser capture disabled; executed HTTP/1.1 DOM inspection");
         }
         try {
-            return runWithPlaywright(targetUrl, screenshotOutputFile, startNanos);
+            return runWithPlaywright(
+                    targetUrl, screenshotOutputFile, traceOutputFile, journeySteps, startNanos);
         } catch (Exception ex) {
             return runHttpDomFallback(targetUrl, screenshotOutputFile, startNanos, ex.getMessage());
         }
     }
 
-    private UiProbeResult runWithPlaywright(String targetUrl, Path screenshotOutputFile, long startNanos) {
-        String channel = "edge".equalsIgnoreCase(config.browser()) ? "msedge" : "chrome";
+    private UiProbeResult runWithPlaywright(
+            String targetUrl,
+            Path screenshotOutputFile,
+            Path traceOutputFile,
+            List<UiJourneyStep> journeySteps,
+            long startNanos) {
+        String normalizedBrowser = config.browser() == null
+                ? "chrome"
+                : config.browser().trim().toLowerCase(Locale.ROOT);
         Playwright.CreateOptions createOptions = new Playwright.CreateOptions()
                 .setEnv(Map.of("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", "1"));
         try (Playwright playwright = Playwright.create(createOptions)) {
             BrowserType.LaunchOptions launchOptions = new BrowserType.LaunchOptions()
-                    .setHeadless(config.headless())
-                    .setChannel(channel);
-            try (Browser browser = playwright.chromium().launch(launchOptions);
+                    .setHeadless(config.headless());
+            BrowserType browserType;
+            String engineLabel;
+            if ("firefox".equals(normalizedBrowser)) {
+                browserType = playwright.firefox();
+                engineLabel = "PLAYWRIGHT_FIREFOX";
+            } else if ("webkit".equals(normalizedBrowser)) {
+                browserType = playwright.webkit();
+                engineLabel = "PLAYWRIGHT_WEBKIT";
+            } else {
+                String channel = "edge".equals(normalizedBrowser) ? "msedge" : "chrome";
+                launchOptions.setChannel(channel);
+                browserType = playwright.chromium();
+                engineLabel = "PLAYWRIGHT_" + channel.toUpperCase(Locale.ROOT);
+            }
+            try (Browser browser = browserType.launch(launchOptions);
                     BrowserContext context = browser.newContext(
                             new Browser.NewContextOptions().setViewportSize(1440, 900))) {
+                boolean recordTrace = traceOutputFile != null;
+                if (recordTrace) {
+                    ensureParentDirectory(traceOutputFile);
+                    context.tracing().start(new Tracing.StartOptions()
+                            .setScreenshots(true)
+                            .setSnapshots(true)
+                            .setSources(false));
+                }
                 Page page = context.newPage();
                 page.setDefaultTimeout(Math.max(1_000, config.defaultTimeout().toMillis()));
                 List<String> consoleErrors = new ArrayList<>();
@@ -134,6 +178,9 @@ public final class PlaywrightUiRunner {
                     // Static or empty harness pages may not hydrate body text dynamically.
                 }
 
+                String journeyFailure = executePlaywrightJourney(
+                        page, targetUrl, journeySteps, config.executeMultiStepJourney(), scopeValidator);
+
                 List<String> viewportIssues = checkResponsiveViewports(page);
                 String title = page.title();
                 String html = page.content();
@@ -146,13 +193,20 @@ public final class PlaywrightUiRunner {
                     page.screenshot(new Page.ScreenshotOptions().setPath(screenshotOutputFile).setFullPage(true));
                     savedPath = screenshotOutputFile.toString();
                 }
+                String savedTracePath = null;
+                if (recordTrace) {
+                    context.tracing().stop(new Tracing.StopOptions().setPath(traceOutputFile));
+                    savedTracePath = traceOutputFile.toString();
+                }
 
                 long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-                boolean passed = status >= 200 && status < 400 && consoleErrors.isEmpty();
-                String failureReason = buildFailureReason(status, consoleErrors);
+                boolean passed = status >= 200 && status < 400 && consoleErrors.isEmpty() && journeyFailure == null;
+                String failureReason = journeyFailure != null
+                        ? journeyFailure
+                        : buildFailureReason(status, consoleErrors);
                 return new UiProbeResult(
                         targetUrl,
-                        "PLAYWRIGHT_" + channel.toUpperCase(Locale.ROOT),
+                        engineLabel,
                         title,
                         status,
                         durationMs,
@@ -162,9 +216,82 @@ public final class PlaywrightUiRunner {
                         savedPath,
                         a11y,
                         List.copyOf(consoleErrors),
-                        failureReason);
+                        failureReason,
+                        savedTracePath);
             }
         }
+    }
+
+    private static Path defaultTracePath(Path screenshotFile) {
+        String name = screenshotFile.getFileName().toString();
+        String stem = name.endsWith(".png") ? name.substring(0, name.length() - 4) : name;
+        return screenshotFile.resolveSibling(stem + "-trace.zip");
+    }
+
+    private static String executePlaywrightJourney(
+            Page page,
+            String baseUrl,
+            List<UiJourneyStep> steps,
+            boolean autoMultiStep,
+            Consumer<String> scopeValidator) {
+        if (steps != null && !steps.isEmpty()) {
+            for (UiJourneyStep step : steps) {
+                if (step == null || step.action() == null) {
+                    continue;
+                }
+                String action = step.action().trim().toUpperCase(Locale.ROOT);
+                switch (action) {
+                    case "NAVIGATE" -> {
+                        scopeValidator.accept(step.value());
+                        Response r = page.navigate(step.value());
+                        if (r != null && r.status() >= 400) {
+                            return "Journey navigate returned HTTP " + r.status();
+                        }
+                    }
+                    case "FILL" -> page.fill(step.selector(), step.value() == null ? "" : step.value());
+                    case "CLICK" -> page.click(step.selector());
+                    case "WAIT_SELECTOR" -> page.waitForSelector(step.selector());
+                    case "SUBMIT" -> {
+                        String sel = (step.selector() == null || step.selector().isBlank())
+                                ? "button[type=submit], input[type=submit]"
+                                : step.selector();
+                        page.click(sel);
+                    }
+                    case "ASSERT_TEXT" -> {
+                        String sel = (step.selector() == null || step.selector().isBlank()) ? "body" : step.selector();
+                        String observed = page.innerText(sel);
+                        String expected = step.expectedText() == null ? "" : step.expectedText();
+                        if (observed == null || !observed.contains(expected)) {
+                            return "Journey assertion failed: expected '" + expected + "' inside " + sel;
+                        }
+                    }
+                    default -> {
+                        return "Unsupported journey step action: " + action;
+                    }
+                }
+            }
+            return null;
+        }
+        if (!autoMultiStep) {
+            return null;
+        }
+        try {
+            Object hrefObj = page.evaluate(
+                    "() => { const a = document.querySelector('a[href]'); return a ? a.getAttribute('href') : null; }");
+            if (hrefObj instanceof String rawHref && !rawHref.isBlank() && !rawHref.startsWith("#")
+                    && !rawHref.toLowerCase(Locale.ROOT).startsWith("javascript:")) {
+                URI resolved = URI.create(baseUrl).resolve(rawHref.trim());
+                scopeValidator.accept(resolved.toString());
+                Response hop = page.navigate(resolved.toString());
+                if (hop != null && hop.status() >= 500) {
+                    return "Auto multi-step navigation to " + resolved + " returned HTTP " + hop.status();
+                }
+                page.navigate(baseUrl);
+            }
+        } catch (RuntimeException ignored) {
+            // Keep scoped auto-navigation safe if anchor targets out-of-scope origin or closes tab.
+        }
+        return null;
     }
 
     private static List<String> checkResponsiveViewports(Page page) {

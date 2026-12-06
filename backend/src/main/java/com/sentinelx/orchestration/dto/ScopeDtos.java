@@ -127,5 +127,28 @@ public final class ScopeDtos {
             List<String> authorizedTargets,
             boolean strictModeEnabled) {
     }
+
+    public record TargetDiscoveryRequest(
+            @NotBlank @Size(min = 4, max = 512) String targetUrl,
+            Boolean hasRepositoryUrl) {
+    }
+
+    public record TargetDiscoverySummary(
+            String projectKey,
+            Long assetId,
+            String targetUrl,
+            boolean reachable,
+            int httpStatus,
+            String pageTitle,
+            List<String> detectedStack,
+            List<String> discoveredRoutes,
+            List<String> apiEndpoints,
+            int formCount,
+            boolean authDetected,
+            List<String> authSignals,
+            String recommendedMode,
+            List<String> recommendedCategories,
+            List<String> limitations) {
+    }
 }
 

@@ -3,7 +3,15 @@
 All notable changes to SENTINELX are documented in this file.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased] - Phase 5.5: Platform Stabilization, Security Hardening & CI/CD
+## [Unreleased] - Phase 7: Container Execution Isolation, Multi-Step QA & Self-Hosted Runner
+
+### Added
+- **Hardened Container Dockerfiles & Sandbox Policy:** Added non-root `infrastructure/docker/security-worker.Dockerfile`, `infrastructure/docker/backend.Dockerfile`, and `infrastructure/docker/frontend.Dockerfile`; implemented `container_sandbox.py` (`SandboxPolicy`, `build_container_run_args`, POSIX `build_host_preexec_limits`), `GET /api/v1/sandbox/policy`, and `GET /api/v1/system/sandbox-policy`, and wired `rlimit` `preexec_fn` into `semgrep_adapter.py`, `trivy_adapter.py`, and `gitleaks_adapter.py`.
+- **Scoped Target Auto-Discovery (`security-engine` + `backend` + `frontend`):** Added `discovery.py` + `POST /api/v1/discover/target` (bypassing ambient system proxies cleanly via `urllib.request.ProxyHandler({})`) and Control Plane endpoints `POST /api/v1/projects/{key}/discover-preview` & `POST /api/v1/projects/{key}/assets/{id}/discover` behind `TargetScopeService` + `AllowlistGuard`.
+- **Multi-Step Playwright Tracing, Selenium WebDriver & OpenAPI Contract Engine (`qa-engine` + `backend`):** Added `UiJourneyStep`, Playwright `.zip` tracing (`Tracing` + `GET /api/v1/assessments/{key}/traces/{fileName}`), Firefox/WebKit support, `SeleniumWebDriverRunner` with graceful fallback, `ApiSchemaSpec` mutating (`POST`/`PUT`/`PATCH`/`DELETE`) & OpenAPI schema validation in `RestAssuredApiRunner`, and baseline comparison deltas in `QaAssessmentCoordinator` (`QA-REG-01`).
+- **Self-Hosted Runner Agents & Flyway `V8` (`backend` + `database` + `frontend`):** Added `V8__phase7_agent_and_qa_extensions.sql` (`runner_agents` table + `test_executions.trace_path`), `RunnerAgentEntity`/`Service`/`Controller` (`register`, `list`, `revoke`, and `X-SentinelX-Agent-Token` `heartbeat`), org-scoped `AGENT_TOKEN` validation in `OwnershipProofVerifier`, and UI views in `TargetsView.tsx` & `MonitorView.tsx`.
+
+## [0.2.0-alpha] - Phase 5.5: Platform Stabilization, Security Hardening & CI/CD
 
 ### Fixed
 - **Frontend (`FindingsView`):** Fixed null-dereference runtime crash when clicking `AI Fix Error` or `Ask AI Chat` while viewing the `QA Defects` tab (`handleGenerateBugAiFix` + shared `renderInlineAiFixCard`).

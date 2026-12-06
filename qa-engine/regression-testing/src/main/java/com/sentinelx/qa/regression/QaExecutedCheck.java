@@ -12,5 +12,19 @@ public record QaExecutedCheck(
         long durationMs,
         String clientName,
         String failureReason,
-        String screenshotPath) {
+        String screenshotPath,
+        String tracePath) {
+
+    public QaExecutedCheck(
+            String caseKey,
+            String title,
+            String suiteType,
+            String priority,
+            String status,
+            long durationMs,
+            String clientName,
+            String failureReason,
+            String screenshotPath) {
+        this(caseKey, title, suiteType, priority, status, durationMs, clientName, failureReason, screenshotPath, null);
+    }
 }

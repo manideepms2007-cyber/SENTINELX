@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Value;
@@ -26,6 +27,7 @@ import org.springframework.stereotype.Component;
 public class QaProbeExecutor {
 
     private static final Pattern SAFE_PNG_NAME = Pattern.compile("^[A-Za-z0-9._-]+\\.png$");
+    private static final Pattern SAFE_ZIP_NAME = Pattern.compile("^[A-Za-z0-9._-]+\\.zip$");
 
     private final Path screenshotRootDir;
 
@@ -50,16 +52,45 @@ public class QaProbeExecutor {
             boolean captureScreenshot,
             boolean enableBrowserCapture,
             String parentAssessmentKey) {
+        return executeProbes(
+                assessmentKey,
+                mode,
+                rawTargetUrl,
+                categories,
+                p95BudgetMs,
+                captureScreenshot,
+                enableBrowserCapture,
+                parentAssessmentKey,
+                false,
+                false,
+                Map.of());
+    }
+
+    /**
+     * Executes all applicable Phase 4+ checks against an already scope-authorized target via qa-engine.
+     */
+    public ProbeBatchOutcome executeProbes(
+            String assessmentKey,
+            String mode,
+            String rawTargetUrl,
+            Set<String> categories,
+            long p95BudgetMs,
+            boolean captureScreenshot,
+            boolean enableBrowserCapture,
+            String parentAssessmentKey,
+            boolean captureTrace,
+            boolean executeMultiStepJourney,
+            Map<String, String> parentCheckStatuses) {
         String safeKey = normalizeAssessmentSegment(assessmentKey);
         Path assessmentShotDir = screenshotRootDir.resolve(safeKey).normalize();
         if (!assessmentShotDir.startsWith(screenshotRootDir)) {
             throw new IllegalArgumentException("Invalid assessment key for screenshot directory");
         }
-        if (captureScreenshot) {
+        if (captureScreenshot || captureTrace) {
             try {
                 Files.createDirectories(assessmentShotDir);
             } catch (IOException ignored) {
-                // Best effort creation of screenshot directory before UI execution.
+                // Best effort creation of evidence directory before UI execution.
             }
         }
 
@@ -69,7 +100,9 @@ public class QaProbeExecutor {
                 true,
                 rawTargetUrl,
                 Duration.ofSeconds(8),
-                enableBrowserCapture);
+                enableBrowserCapture,
+                captureTrace,
+                executeMultiStepJourney);
         RegressionSuiteContext context = new RegressionSuiteContext(
                 "REGRESSION_GATE",
                 uiConfig,
@@ -85,7 +118,7 @@ public class QaProbeExecutor {
                 p95BudgetMs,
                 mode,
                 captureScreenshot,
-                parentAssessmentKey);
+                parentAssessmentKey).withPhase7Options(captureTrace, executeMultiStepJourney, parentCheckStatuses);
 
         QaSuiteReport report = coordinator.execute(runSpec);
         List<ExecutedCheck> checks = report.checks().stream()
@@ -125,7 +158,8 @@ public class QaProbeExecutor {
     }
 
     private static ExecutedCheck mapCheck(QaExecutedCheck check, Path assessmentShotDir) {
-        String screenshotFile = normalizeScreenshotFileName(check.screenshotPath(), assessmentShotDir);
+        String screenshotFile = normalizeArtifactFileName(check.screenshotPath(), assessmentShotDir, SAFE_PNG_NAME);
+        String traceFile = normalizeArtifactFileName(check.tracePath(), assessmentShotDir, SAFE_ZIP_NAME);
         return new ExecutedCheck(
                 check.caseKey(),
                 check.title(),
@@ -135,7 +169,8 @@ public class QaProbeExecutor {
                 check.durationMs(),
                 check.clientName(),
                 check.failureReason(),
-                screenshotFile);
+                screenshotFile,
+                traceFile);
     }
 
     private static DetectedDefect mapDefect(QaDefectFinding defect) {
@@ -146,11 +181,11 @@ public class QaProbeExecutor {
                 defect.caseKey());
     }
 
-    private static String normalizeScreenshotFileName(String rawScreenshotPath, Path assessmentShotDir) {
-        if (rawScreenshotPath == null || rawScreenshotPath.isBlank()) {
+    private static String normalizeArtifactFileName(String rawPath, Path assessmentShotDir, Pattern allowedPattern) {
+        if (rawPath == null || rawPath.isBlank()) {
             return null;
         }
-        Path candidate = Path.of(rawScreenshotPath);
+        Path candidate = Path.of(rawPath);
         Path resolved = candidate.isAbsolute()
                 ? candidate.normalize()
                 : assessmentShotDir.resolve(candidate).normalize();
@@ -158,7 +193,7 @@ public class QaProbeExecutor {
             return null;
         }
         String fileName = resolved.getFileName().toString();
-        return SAFE_PNG_NAME.matcher(fileName).matches() ? fileName : null;
+        return allowedPattern.matcher(fileName).matches() ? fileName : null;
     }
 
     public record ExecutedCheck(
@@ -170,7 +205,22 @@ public class QaProbeExecutor {
             long durationMs,
             String browserOrClient,
             String failureReason,
-            String screenshotFileName) {
+            String screenshotFileName,
+            String traceFileName) {
+
+        public ExecutedCheck(
+                String caseKey,
+                String title,
+                String suiteType,
+                String priority,
+                String status,
+                long durationMs,
+                String browserOrClient,
+                String failureReason,
+                String screenshotFileName) {
+            this(caseKey, title, suiteType, priority, status, durationMs, browserOrClient,
+                    failureReason, screenshotFileName, null);
+        }
     }
 
     public record DetectedDefect(

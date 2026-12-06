@@ -19,12 +19,14 @@ from sentinelx_ai import (
     optimize_code,
 )
 
+from sentinelx_security.discovery import discover_target_stack
 from sentinelx_security.repo_ingestion import (
     IngestedRepository,
     RepoIngestionSpec,
     RepositoryIngestionError,
 )
 from sentinelx_security.scanners import run_blackbox_scanners, run_whitebox_scanners
+from sentinelx_security.scanners.container_sandbox import sandbox_policy_for_scan
 from sentinelx_security.scope_guard import AllowlistGuard, ScopeViolationError
 
 APP_VERSION = "0.1.0"
@@ -82,6 +84,12 @@ def _load_guard(authorized_targets: list[str] | None = None) -> AllowlistGuard:
 class ScopeCheckRequest(BaseModel):
     target_url: str = Field(..., min_length=4, max_length=512)
     authorized_targets: list[str] | None = None
+
+
+class DiscoverTargetRequest(BaseModel):
+    target_url: str = Field(..., min_length=4, max_length=512)
+    authorized_targets: list[str] | None = None
+    has_repository_url: bool = False
 
 
 class WhiteBoxScanRequest(BaseModel):
@@ -209,7 +217,17 @@ def list_engines() -> dict[str, object]:
                     "RATE_LIMIT_PROBE",
                 ],
             },
-            {"id": "network-security", "status": "INITIALIZED", "target_phase": 7},
+            {
+                "id": "network-security",
+                "status": "ACTIVE",
+                "target_phase": 7,
+                "capabilities": [
+                    "CONTAINER_SANDBOX_ISOLATION",
+                    "NON_ROOT_EPHEMERAL_POLICY",
+                    "TARGET_AUTO_DISCOVERY",
+                    "STACK_AND_AUTH_DETECTION",
+                ],
+            },
             {
                 "id": "ai-engine",
                 "status": "ACTIVE",
@@ -224,6 +242,44 @@ def list_engines() -> dict[str, object]:
             {"id": "forensics-engine", "status": "INITIALIZED", "target_phase": 9},
         ],
     }
+
+
+@app.get("/api/v1/sandbox/policy")
+def get_sandbox_policy() -> dict[str, object]:
+    return {
+        "default_whitebox": sandbox_policy_for_scan("WHITEBOX", "SAFE").to_dict(),
+        "default_blackbox": sandbox_policy_for_scan("BLACKBOX", "SAFE").to_dict(),
+        "dockerfiles": [
+            "infrastructure/docker/security-worker.Dockerfile",
+            "infrastructure/docker/backend.Dockerfile",
+            "infrastructure/docker/frontend.Dockerfile",
+        ],
+        "enforcement": [
+            "NON_ROOT_UID_10001",
+            "CAP_DROP_ALL",
+            "NO_NEW_PRIVILEGES",
+            "READ_ONLY_ROOT",
+            "NO_DOCKER_SOCKET",
+            "WHITEBOX_NETWORK_NONE",
+        ],
+    }
+
+
+@app.post("/api/v1/discover/target", dependencies=[Depends(require_worker_token)])
+def discover_target(payload: DiscoverTargetRequest) -> dict[str, object]:
+    guard = _load_guard(payload.authorized_targets)
+    try:
+        discovered = discover_target_stack(
+            payload.target_url,
+            guard,
+            has_repository_url=payload.has_repository_url,
+        )
+    except ScopeViolationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    return discovered.to_dict()
 
 
 @app.post("/api/v1/scope/validate", dependencies=[Depends(require_worker_token)])
@@ -302,6 +358,7 @@ def execute_whitebox_scan(payload: WhiteBoxScanRequest) -> dict[str, object]:
         "repository_url": payload.repository_url,
         "target_host": target_host,
         "profile": payload.profile,
+        "sandbox_policy": sandbox_policy_for_scan("WHITEBOX", payload.profile).to_dict(),
         "scanners_executed": [item.scanner for item in results],
         "total_findings": sum(len(item.findings) for item in results),
         "total_dependencies": sum(len(item.dependencies) for item in results),
@@ -348,6 +405,7 @@ def execute_blackbox_scan(payload: BlackBoxScanRequest) -> dict[str, object]:
         "target_url": payload.target_url,
         "target_host": target_host,
         "profile": payload.profile,
+        "sandbox_policy": sandbox_policy_for_scan("BLACKBOX", payload.profile).to_dict(),
         "scanners_executed": [item.scanner for item in results],
         "total_findings": sum(len(item.findings) for item in results),
         "total_dependencies": 0,

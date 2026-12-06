@@ -2,6 +2,8 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.common.ScopeViolationException;
 import com.sentinelx.persistence.entity.AssetEntity;
+import com.sentinelx.persistence.entity.RunnerAgentEntity;
+import com.sentinelx.persistence.repository.RunnerAgentRepository;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -17,6 +19,7 @@ import javax.naming.NamingException;
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.InitialDirContext;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -29,6 +32,17 @@ public class OwnershipProofVerifier {
     private static final int READ_TIMEOUT_MS = 2500;
     private static final int MAX_BODY_BYTES = 8192;
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
+
+    private final RunnerAgentRepository runnerAgentRepository;
+
+    public OwnershipProofVerifier() {
+        this(null);
+    }
+
+    @Autowired
+    public OwnershipProofVerifier(RunnerAgentRepository runnerAgentRepository) {
+        this.runnerAgentRepository = runnerAgentRepository;
+    }
 
     public void verifyExternalProof(AssetEntity asset, String method, String expectedToken) {
         String normalized = method == null ? "" : method.trim().toUpperCase(Locale.ROOT);
@@ -46,6 +60,23 @@ public class OwnershipProofVerifier {
                 if (asset.getAgentId() == null || asset.getAgentId().isBlank()) {
                     throw new ScopeViolationException(
                             "AGENT_TOKEN verification requires a bound self-hosted agentId on the asset");
+                }
+                if (runnerAgentRepository != null) {
+                    String key = asset.getAgentId().trim().toLowerCase(Locale.ROOT);
+                    RunnerAgentEntity agent = runnerAgentRepository.findByAgentKey(key)
+                            .orElseThrow(() -> new ScopeViolationException(
+                                    "AGENT_TOKEN verification failed: runner agent not registered: " + key));
+                    if (agent.isRevoked()) {
+                        throw new ScopeViolationException(
+                                "AGENT_TOKEN verification failed: runner agent is revoked: " + key);
+                    }
+                    if (asset.getProject() != null
+                            && asset.getProject().getOrganization() != null
+                            && agent.getOrganization() != null
+                            && !asset.getProject().getOrganization().getId().equals(agent.getOrganization().getId())) {
+                        throw new ScopeViolationException(
+                                "AGENT_TOKEN verification failed: runner agent belongs to a different organization");
+                    }
                 }
             }
             default -> throw new ScopeViolationException("Unsupported verification method: " + normalized);

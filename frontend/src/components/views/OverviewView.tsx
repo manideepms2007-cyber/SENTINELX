@@ -105,7 +105,7 @@ export function OverviewView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="PHASE 6 DAST & API ACTIVE" tone="lime" />
+          <StatusBadge label="PHASE 7 ISOLATION & AGENTS ACTIVE" tone="lime" />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>

@@ -1,19 +1,25 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   FolderPlus,
   LayoutGrid,
   List,
   Plus,
+  Radar,
+  Server,
   ShieldCheck,
   Sparkles,
+  Terminal,
 } from 'lucide-react';
 import {
   ApiClientError,
   sentinelApi,
   type AssetSummary,
   type ProjectSummary,
+  type RunnerAgentSummary,
+  type SandboxPolicySummary,
   type ScopeValidationResponse,
+  type TargetDiscoverySummary,
   type VerificationChallengeResponse,
 } from '../../api/client';
 import { ConfirmDialog, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
@@ -62,6 +68,7 @@ export function TargetsView({
   const [wizRepoUrl, setWizRepoUrl] = useState('');
   const [wizCriticality, setWizCriticality] = useState('HIGH');
   const [wizMethod, setWizMethod] = useState('LOCAL_LAB');
+  const [wizAgentId, setWizAgentId] = useState('');
 
   const [authRefByAsset, setAuthRefByAsset] = useState<Record<number, string>>({});
   const [verifyMethodByAsset, setVerifyMethodByAsset] = useState<Record<number, string>>({});
@@ -71,6 +78,42 @@ export function TargetsView({
 
   const [probeUrl, setProbeUrl] = useState('http://localhost:3001/rest/user/login');
   const [probeResult, setProbeResult] = useState<ScopeValidationResponse | null>(null);
+  const [discoveryResult, setDiscoveryResult] = useState<TargetDiscoverySummary | null>(null);
+  const [discoveryBusy, setDiscoveryBusy] = useState(false);
+
+  const [agents, setAgents] = useState<RunnerAgentSummary[]>([]);
+  const [newAgentName, setNewAgentName] = useState('');
+  const [newAgentKey, setNewAgentKey] = useState('');
+  const [createdAgentBanner, setCreatedAgentBanner] = useState<{ agentKey: string; token: string } | null>(null);
+  const [sandboxPolicy, setSandboxPolicy] = useState<SandboxPolicySummary | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    sentinelApi
+      .getSandboxPolicy()
+      .then((policy) => {
+        if (active) setSandboxPolicy(policy);
+      })
+      .catch(() => {
+        // Policy panel tolerates unit test mocks without sandbox-policy stub.
+      });
+    if (!selectedOrgSlug) {
+      return () => {
+        active = false;
+      };
+    }
+    sentinelApi
+      .listRunnerAgents(token, selectedOrgSlug)
+      .then((list) => {
+        if (active) setAgents(list);
+      })
+      .catch(() => {
+        if (active) setAgents([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedOrgSlug, token]);
 
   const filteredAssets = assets.filter((asset) => {
     if (filterAuth === 'AUTHORIZED' && !asset.authorized) return false;
@@ -129,12 +172,14 @@ export function TargetsView({
         criticality: wizCriticality,
         repositoryUrl: effectiveRepo || undefined,
         verificationMethod: wizMethod,
+        agentId: wizMethod === 'AGENT_TOKEN' && wizAgentId.trim() ? wizAgentId.trim() : undefined,
       });
       setWizName('');
       setWizRepoUrl('');
       setWizTargetType('WEB_APP');
       setWizUrl('http://localhost:3001');
       setWizMethod('LOCAL_LAB');
+      setWizAgentId('');
       setWizardStep(1);
       setShowWizard(false);
       await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
@@ -162,6 +207,82 @@ export function TargetsView({
       onStatus(`Verification challenge issued for asset #${asset.id} (${method})`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Challenge failed');
+    }
+  }
+
+  async function handleDiscoverPreview() {
+    if (!selectedProject) return;
+    const candidate = wizUrl.trim() || wizRepoUrl.trim();
+    if (!candidate) return;
+    setDiscoveryBusy(true);
+    try {
+      const summary = await sentinelApi.discoverTargetPreview(token, selectedProject, {
+        targetUrl: candidate,
+        hasRepositoryUrl: Boolean(wizRepoUrl.trim()),
+      });
+      setDiscoveryResult(summary);
+      onStatus(
+        summary.reachable
+          ? `Discovered ${summary.detectedStack.length} stack marker(s) on ${summary.targetUrl}`
+          : `Target probe complete (${summary.limitations[0] ?? 'unreachable'})`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Discovery probe failed');
+    } finally {
+      setDiscoveryBusy(false);
+    }
+  }
+
+  async function handleDiscoverAsset(asset: AssetSummary) {
+    if (!selectedProject) return;
+    setDiscoveryBusy(true);
+    try {
+      const summary = await sentinelApi.discoverAssetStack(token, selectedProject, asset.id);
+      setDiscoveryResult(summary);
+      onStatus(
+        summary.reachable
+          ? `Auto-discovered ${summary.detectedStack.join(', ') || 'HTTP web surface'} for ${asset.name}`
+          : `Auto-discovery could not reach ${asset.name}: ${summary.limitations[0] ?? 'offline'}`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Asset discovery failed');
+    } finally {
+      setDiscoveryBusy(false);
+    }
+  }
+
+  async function handleRegisterAgent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedOrgSlug || !newAgentName.trim()) return;
+    try {
+      const created = await sentinelApi.registerRunnerAgent(token, selectedOrgSlug, {
+        displayName: newAgentName.trim(),
+        agentKey: newAgentKey.trim() || undefined,
+        capabilities: ['DOCKER', 'PLAYWRIGHT', 'LOCALHOST'],
+      });
+      setCreatedAgentBanner({
+        agentKey: created.agent.agentKey,
+        token: created.plaintextToken,
+      });
+      setNewAgentName('');
+      setNewAgentKey('');
+      const refreshed = await sentinelApi.listRunnerAgents(token, selectedOrgSlug);
+      setAgents(refreshed);
+      onStatus(`Registered self-hosted runner agent ${created.agent.agentKey}`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Agent registration failed');
+    }
+  }
+
+  async function handleRevokeAgent(agentKey: string) {
+    if (!selectedOrgSlug) return;
+    try {
+      await sentinelApi.revokeRunnerAgent(token, selectedOrgSlug, agentKey);
+      const refreshed = await sentinelApi.listRunnerAgents(token, selectedOrgSlug);
+      setAgents(refreshed);
+      onStatus(`Revoked runner agent ${agentKey}`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Agent revocation failed');
     }
   }
 
@@ -362,6 +483,15 @@ export function TargetsView({
                   <option value="AGENT_TOKEN">AGENT_TOKEN</option>
                   <option value="ADMIN_APPROVAL">ADMIN_APPROVAL</option>
                 </select>
+                {wizMethod === 'AGENT_TOKEN' && (
+                  <input
+                    value={wizAgentId}
+                    onChange={(e) => setWizAgentId(e.target.value)}
+                    placeholder="Registered Runner Agent Key (e.g. runner-local01)"
+                    aria-label="Bound Runner Agent Key"
+                    className="mt-2 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                  />
+                )}
               </label>
               <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 text-[11px] text-[#8B98A5]">
                 Secrets/API credentials for tested targets are never stored or echoed in plaintext
@@ -393,7 +523,7 @@ export function TargetsView({
           )}
 
           {wizardStep === 5 && (
-            <div className="space-y-2 text-xs text-[#9FB0C0]">
+            <div className="space-y-3 text-xs text-[#9FB0C0]">
               <p>
                 Pre-registration Target Scope check confirms URI formatting &amp; metadata host
                 safety before saving:
@@ -402,6 +532,17 @@ export function TargetsView({
                 Target: <span className="text-[#A3E635]">{wizUrl.trim() || wizRepoUrl.trim() || '(none)'}</span> ({wizTargetType})
                 {wizRepoUrl.trim() && <span className="block text-[#8B98A5]">Repo: {wizRepoUrl.trim()}</span>}
               </div>
+              {selectedProject && (wizUrl.trim() || wizRepoUrl.trim()) && (
+                <button
+                  type="button"
+                  disabled={discoveryBusy}
+                  onClick={() => void handleDiscoverPreview()}
+                  className="inline-flex items-center gap-1.5 rounded border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+                >
+                  <Radar className="h-3.5 w-3.5" />
+                  {discoveryBusy ? 'Probing Stack...' : 'Probe Authorized Stack'}
+                </button>
+              )}
             </div>
           )}
 
@@ -657,37 +798,50 @@ export function TargetsView({
                     )}
                   </div>
 
-                  {isAdmin && (
-                    <div className="flex items-center gap-2">
-                      {!asset.authorized ? (
-                        <>
-                          <input
-                            value={authRefByAsset[asset.id] ?? 'AUTH-LAB-2026-001'}
-                            onChange={(e) =>
-                              setAuthRefByAsset((prev) => ({ ...prev, [asset.id]: e.target.value }))
-                            }
-                            aria-label={`Authorization ref for ${asset.name}`}
-                            className="w-36 rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[11px] text-[#E6EDF3]"
-                          />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {asset.authorized && canEditScope && (
+                      <button
+                        type="button"
+                        disabled={discoveryBusy}
+                        onClick={() => void handleDiscoverAsset(asset)}
+                        className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2.5 py-1 font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50"
+                      >
+                        <Radar className="h-3 w-3" />
+                        Auto-Discover Stack
+                      </button>
+                    )}
+                    {isAdmin && (
+                      <>
+                        {!asset.authorized ? (
+                          <>
+                            <input
+                              value={authRefByAsset[asset.id] ?? 'AUTH-LAB-2026-001'}
+                              onChange={(e) =>
+                                setAuthRefByAsset((prev) => ({ ...prev, [asset.id]: e.target.value }))
+                              }
+                              aria-label={`Authorization ref for ${asset.name}`}
+                              className="w-36 rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1 font-mono text-[11px] text-[#E6EDF3]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleAuthorize(asset.id)}
+                              className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20"
+                            >
+                              Approve
+                            </button>
+                          </>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => void handleAuthorize(asset.id)}
-                            className="rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 font-medium text-emerald-300 hover:bg-emerald-500/20"
+                            onClick={() => setRevokeConfirmAsset(asset)}
+                            className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 font-medium text-rose-300 hover:bg-rose-500/20"
                           >
-                            Approve
+                            Revoke
                           </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setRevokeConfirmAsset(asset)}
-                          className="rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 font-medium text-rose-300 hover:bg-rose-500/20"
-                        >
-                          Revoke
-                        </button>
-                      )}
-                    </div>
-                  )}
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 {!asset.authorized && canEditScope && (
@@ -751,6 +905,157 @@ export function TargetsView({
           </div>
         )}
       </Panel>
+
+      {discoveryResult && (
+        <Panel
+          title={`Auto-Discovery Stack Profile — ${discoveryResult.targetUrl}`}
+          subtitle={`Recommended Mode: ${discoveryResult.recommendedMode} · Forms: ${discoveryResult.formCount} · OpenAPI Endpoints: ${discoveryResult.apiEndpoints.length}`}
+        >
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge
+                label={discoveryResult.reachable ? `HTTP ${discoveryResult.httpStatus} REACHABLE` : 'UNREACHABLE'}
+                tone={discoveryResult.reachable ? 'lime' : 'amber'}
+              />
+              {discoveryResult.authDetected && <StatusBadge label="AUTH GATE DETECTED" tone="cyan" />}
+              {discoveryResult.detectedStack.map((tech) => (
+                <StatusBadge key={tech} label={tech} tone="violet" />
+              ))}
+            </div>
+            {discoveryResult.recommendedCategories.length > 0 && (
+              <p className="font-mono text-[11px] text-[#CBD5E1]">
+                Recommended Engines: {discoveryResult.recommendedCategories.join(', ')}
+              </p>
+            )}
+            {discoveryResult.limitations.length > 0 && (
+              <div className="rounded border border-amber-500/30 bg-amber-950/30 p-2.5 font-mono text-[11px] text-amber-200">
+                {discoveryResult.limitations.join(' ')}
+              </div>
+            )}
+          </div>
+        </Panel>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Panel
+          title="Self-Hosted Runner Agents"
+          subtitle={
+            selectedOrgSlug
+              ? `Register isolated local/Docker runners for org ${selectedOrgSlug}`
+              : 'Select an organization workspace'
+          }
+        >
+          <div className="space-y-3 text-xs">
+            {canEditScope && selectedOrgSlug && (
+              <form onSubmit={(e) => void handleRegisterAgent(e)} className="grid gap-2 sm:grid-cols-3">
+                <input
+                  required
+                  value={newAgentName}
+                  onChange={(e) => setNewAgentName(e.target.value)}
+                  placeholder="Local Docker Runner"
+                  aria-label="Runner Display Name"
+                  className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                />
+                <input
+                  value={newAgentKey}
+                  onChange={(e) => setNewAgentKey(e.target.value)}
+                  placeholder="runner-local-01 (optional)"
+                  aria-label="Runner Agent Key"
+                  className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                />
+                <button
+                  type="submit"
+                  className="inline-flex items-center justify-center gap-1 rounded bg-[#A3E635] px-3 py-1.5 font-semibold text-[#0A0D10] hover:bg-[#BEF264]"
+                >
+                  <Server className="h-3.5 w-3.5" /> Register Runner Agent
+                </button>
+              </form>
+            )}
+
+            {createdAgentBanner && (
+              <div
+                data-testid="agent-token-banner"
+                className="rounded border border-[#A3E635]/40 bg-[#A3E635]/10 p-3 font-mono text-[11px] text-[#D9F99D]"
+              >
+                <p className="font-semibold">
+                  One-time Agent Token for {createdAgentBanner.agentKey}:
+                </p>
+                <p className="mt-1 break-all text-[#F8FAFC]">{createdAgentBanner.token}</p>
+                <p className="mt-1 text-[10px] text-[#9FB0C0]">
+                  Heartbeat: curl -X POST -H &quot;X-SentinelX-Agent-Token: {createdAgentBanner.token}&quot; http://localhost:8080/api/v1/agents/{createdAgentBanner.agentKey}/heartbeat
+                </p>
+              </div>
+            )}
+
+            {agents.length === 0 ? (
+              <EmptyState
+                title="No runner agents registered"
+                description="Register a self-hosted runner to verify AGENT_TOKEN assets and isolate local target execution."
+              />
+            ) : (
+              <div className="space-y-2">
+                {agents.map((agent) => (
+                  <div
+                    key={agent.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1F2833] bg-[#0A0D10] p-2.5"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-semibold text-[#E6EDF3]">{agent.agentKey}</span>
+                        <StatusBadge
+                          label={agent.status}
+                          tone={agent.status === 'ONLINE' ? 'green' : agent.status === 'REVOKED' ? 'red' : 'amber'}
+                        />
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-[#8B98A5]">
+                        {agent.displayName} · {agent.capabilities.join(', ')}
+                        {agent.lastHeartbeatAt ? ` · Last heartbeat ${agent.lastHeartbeatAt}` : ''}
+                      </p>
+                    </div>
+                    {canEditScope && agent.status !== 'REVOKED' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeAgent(agent.agentKey)}
+                        className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                      >
+                        Revoke Agent
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </Panel>
+
+        <Panel
+          title="Hardened Container Isolation Policy"
+          subtitle="Phase 7 non-root sandbox posture for scanner execution"
+        >
+          <div className="space-y-2.5 text-xs text-[#9FB0C0]">
+            <div className="flex flex-wrap gap-1.5">
+              {(sandboxPolicy?.enforcement ?? [
+                'NON_ROOT_UID_10001',
+                'CAP_DROP_ALL',
+                'NO_NEW_PRIVILEGES',
+                'READ_ONLY_ROOT',
+                'NO_DOCKER_SOCKET',
+                'WHITEBOX_NETWORK_NONE',
+              ]).map((rule) => (
+                <StatusBadge key={rule} label={rule} tone="green" />
+              ))}
+            </div>
+            <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px] text-[#CBD5E1]">
+              <p className="mb-1 flex items-center gap-1.5 text-[#A3E635]">
+                <Terminal className="h-3.5 w-3.5" /> Ephemeral Worker Invocation
+              </p>
+              <code>
+                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 128 --network none sentinelx/security-worker:phase7
+              </code>
+            </div>
+          </div>
+        </Panel>
+      </div>
 
       <ConfirmDialog
         open={Boolean(revokeConfirmAsset)}

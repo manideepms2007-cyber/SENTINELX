@@ -108,6 +108,8 @@ export function AssessmentsView({
       p95BudgetMs: budgetForIntensity(intensity),
       captureScreenshot: true,
       enableBrowserCapture: true,
+      captureTrace: true,
+      executeMultiStepJourney: true,
     });
     const notes: string[] = [];
     const wantsDast = categories.some(
@@ -138,6 +140,8 @@ export function AssessmentsView({
         p95BudgetMs: budgetForIntensity(intensity),
         captureScreenshot: true,
         enableBrowserCapture: true,
+        captureTrace: true,
+        executeMultiStepJourney: true,
       });
       await onRefresh();
       onStatus(

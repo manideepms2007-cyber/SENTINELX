@@ -10,6 +10,8 @@ import com.sentinelx.orchestration.dto.ScopeDtos.ProjectSummary;
 import com.sentinelx.orchestration.dto.ScopeDtos.RegisterAssetRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.ScopeValidationRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.ScopeValidationResponse;
+import com.sentinelx.orchestration.dto.ScopeDtos.TargetDiscoveryRequest;
+import com.sentinelx.orchestration.dto.ScopeDtos.TargetDiscoverySummary;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerificationChallengeRequest;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerificationChallengeResponse;
 import com.sentinelx.orchestration.dto.ScopeDtos.VerifyAssetOwnershipRequest;
@@ -180,6 +182,30 @@ public class ProjectController {
         }
         return ApiResponse.ok(targetScopeService.assertAuthorized(
                 request.targetUrl(), null, principal, servletRequest.getRemoteAddr()));
+    }
+
+    @PostMapping("/projects/{projectKey}/discover-preview")
+    public ApiResponse<TargetDiscoverySummary> discoverPreview(
+            @PathVariable String projectKey,
+            @Valid @RequestBody TargetDiscoveryRequest request,
+            @AuthenticationPrincipal SentinelUserPrincipal principal,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(projectGovernanceService.discoverPreviewStack(
+                projectKey,
+                request.targetUrl(),
+                Boolean.TRUE.equals(request.hasRepositoryUrl()),
+                principal,
+                servletRequest.getRemoteAddr()));
+    }
+
+    @PostMapping("/projects/{projectKey}/assets/{assetId}/discover")
+    public ApiResponse<TargetDiscoverySummary> discoverAsset(
+            @PathVariable String projectKey,
+            @PathVariable Long assetId,
+            @AuthenticationPrincipal SentinelUserPrincipal principal,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(projectGovernanceService.discoverAssetStack(
+                projectKey, assetId, principal, servletRequest.getRemoteAddr()));
     }
 }
 

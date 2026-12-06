@@ -6,12 +6,14 @@ import com.sentinelx.qa.api.PerformanceProbeRunner;
 import com.sentinelx.qa.api.RestAssuredApiRunner;
 import com.sentinelx.qa.ui.AccessibilityAuditResult;
 import com.sentinelx.qa.ui.PlaywrightUiRunner;
+import com.sentinelx.qa.ui.UiDriverConfig;
 import com.sentinelx.qa.ui.UiProbeResult;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -69,15 +71,22 @@ public final class QaAssessmentCoordinator {
         long p95Ms = 0L;
         int accessibilityScore = 100;
 
+        UiDriverConfig effectiveUiConfig = context.uiConfig().withTraceAndJourney(
+                spec.captureTrace() || context.uiConfig().captureTrace(),
+                spec.executeMultiStepJourney() || context.uiConfig().executeMultiStepJourney());
+
         UiProbeResult uiProbe = null;
         if (needsUiOrDom(categories)) {
             Path shotPath = spec.captureScreenshot() && spec.screenshotDirectory() != null
                     ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-ui.png")
                     : null;
+            Path tracePath = effectiveUiConfig.captureTrace() && spec.screenshotDirectory() != null
+                    ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-trace.zip")
+                    : null;
             PlaywrightUiRunner uiRunner = new PlaywrightUiRunner(
-                    context.uiConfig(),
+                    effectiveUiConfig,
                     context.scopeGuard()::assertAuthorized);
-            uiProbe = uiRunner.inspect(targetUrl, shotPath);
+            uiProbe = uiRunner.inspectJourney(targetUrl, shotPath, tracePath, List.of());
             accessibilityScore = uiProbe.accessibilityAudit().score();
         }
 
@@ -93,7 +102,8 @@ public final class QaAssessmentCoordinator {
                         uiProbe.durationMs(),
                         uiProbe.browserEngine(),
                         uiProbe.failureReason(),
-                        uiProbe.screenshotPath()));
+                        uiProbe.screenshotPath(),
+                        uiProbe.tracePath()));
                 if (!uiProbe.passed()) {
                     defects.add(new QaDefectFinding(
                             "UI functional probe failed on " + targetUrl,
@@ -101,6 +111,19 @@ public final class QaAssessmentCoordinator {
                             "HIGH",
                             "UI_TESTING",
                             "QA-UI-01"));
+                }
+                if (effectiveUiConfig.executeMultiStepJourney()) {
+                    checks.add(new QaExecutedCheck(
+                            "QA-UI-JOURNEY-01",
+                            "Playwright multi-step DOM form & navigation journey",
+                            "UI",
+                            "P1",
+                            status,
+                            uiProbe.durationMs(),
+                            uiProbe.browserEngine(),
+                            uiProbe.failureReason(),
+                            uiProbe.screenshotPath(),
+                            uiProbe.tracePath()));
                 }
             }
         }
@@ -162,8 +185,9 @@ public final class QaAssessmentCoordinator {
         boolean needsConfigHeaders = categories.contains("CONFIGURATION_TESTING")
                 || categories.contains("SECURITY_TESTING");
         ApiProbeResult apiResult = null;
+        RestAssuredApiRunner apiRunner = null;
         if (categories.contains("API_TESTING") || needsConfigHeaders) {
-            RestAssuredApiRunner apiRunner = new RestAssuredApiRunner(context.scopeGuard());
+            apiRunner = new RestAssuredApiRunner(context.scopeGuard());
             apiResult = apiRunner.probeEndpoint(targetUrl, "GET");
         }
 
@@ -185,6 +209,29 @@ public final class QaAssessmentCoordinator {
                         apiResult.statusCode() >= 500 || apiResult.statusCode() == 0 ? "CRITICAL" : "HIGH",
                         "API_TESTING",
                         "QA-API-01"));
+            }
+            if (effectiveUiConfig.executeMultiStepJourney()) {
+                ApiProbeResult openApiResult = apiRunner.discoverAndValidateOpenApi(targetUrl);
+                if (openApiResult.statusCode() > 0) {
+                    checks.add(new QaExecutedCheck(
+                            "QA-API-CONTRACT-01",
+                            "OpenAPI schema discovery & endpoint contract validation",
+                            "API",
+                            "P1",
+                            openApiResult.passed() ? "PASSED" : "FAILED",
+                            openApiResult.durationMs(),
+                            "REST_ASSURED_OPENAPI",
+                            openApiResult.failureReason(),
+                            null));
+                    if (!openApiResult.passed()) {
+                        defects.add(new QaDefectFinding(
+                                "OpenAPI endpoint contract failure on " + openApiResult.url(),
+                                openApiResult.failureReason(),
+                                "HIGH",
+                                "API_TESTING",
+                                "QA-API-CONTRACT-01"));
+                    }
+                }
             }
         }
 
@@ -262,6 +309,27 @@ public final class QaAssessmentCoordinator {
         }
 
         if (categories.contains("REGRESSION_TESTING")) {
+            Map<String, String> baseline = spec.parentCheckStatuses() == null
+                    ? Map.of()
+                    : spec.parentCheckStatuses();
+            int fixedCount = 0;
+            int regressedCount = 0;
+            int stillFailingCount = 0;
+            for (QaExecutedCheck current : checks) {
+                String prior = baseline.get(current.caseKey());
+                if (prior == null) {
+                    continue;
+                }
+                boolean curFail = "FAILED".equals(current.status()) || "ERROR".equals(current.status());
+                boolean prevFail = "FAILED".equals(prior) || "ERROR".equals(prior);
+                if (prevFail && !curFail) {
+                    fixedCount++;
+                } else if (!prevFail && curFail) {
+                    regressedCount++;
+                } else if (prevFail && curFail) {
+                    stillFailingCount++;
+                }
+            }
             long failedSoFar = checks.stream()
                     .filter(c -> "FAILED".equals(c.status()) || "ERROR".equals(c.status()))
                     .count();
@@ -270,9 +338,15 @@ public final class QaAssessmentCoordinator {
             if (regPassed) {
                 regReason = spec.parentAssessmentKey() != null
                         ? "Retest verified clean vs " + spec.parentAssessmentKey()
+                                + (fixedCount > 0 ? " (" + fixedCount + " check(s) fixed)" : "")
                         : null;
             } else {
-                regReason = failedSoFar + " prerequisite QA probe(s) failed during regression run";
+                regReason = failedSoFar + " prerequisite QA probe(s) failed during regression run"
+                        + (!baseline.isEmpty()
+                                ? " [newRegressions=" + regressedCount
+                                        + ", stillFailing=" + stillFailingCount
+                                        + ", fixed=" + fixedCount + "]"
+                                : "");
             }
             checks.add(new QaExecutedCheck(
                     "QA-REG-01",

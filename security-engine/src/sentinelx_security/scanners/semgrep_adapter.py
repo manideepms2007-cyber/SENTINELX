@@ -11,6 +11,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from sentinelx_security.scanners.container_sandbox import (
+    build_host_preexec_limits,
+    sandbox_policy_for_scan,
+)
 from sentinelx_security.scanners.models import (
     NormalizedFinding,
     ScannerExecutionResult,
@@ -488,6 +492,7 @@ def _run_cli(
             text=True,
             timeout=timeout_s,
             check=False,
+            preexec_fn=build_host_preexec_limits(sandbox_policy_for_scan("WHITEBOX")),
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return None, f"Semgrep CLI execution failed ({type(exc).__name__})"

@@ -10,6 +10,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from sentinelx_security.scanners.container_sandbox import (
+    build_host_preexec_limits,
+    sandbox_policy_for_scan,
+)
 from sentinelx_security.scanners.models import (
     NormalizedFinding,
     ScannerExecutionResult,
@@ -165,6 +169,7 @@ def _run_cli(gitleaks_bin: str, repo_dir: Path, start: float) -> ScannerExecutio
             text=True,
             timeout=60,
             check=False,
+            preexec_fn=build_host_preexec_limits(sandbox_policy_for_scan("WHITEBOX")),
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

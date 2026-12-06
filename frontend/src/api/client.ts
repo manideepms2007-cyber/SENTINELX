@@ -388,6 +388,51 @@ export interface TestExecutionSummary {
   screenshotPath: string | null;
   screenshotUrl: string | null;
   executedAt: string;
+  tracePath?: string | null;
+  traceUrl?: string | null;
+}
+
+export interface TargetDiscoverySummary {
+  projectKey: string;
+  assetId: number | null;
+  targetUrl: string;
+  reachable: boolean;
+  httpStatus: number;
+  pageTitle: string | null;
+  detectedStack: string[];
+  discoveredRoutes: string[];
+  apiEndpoints: string[];
+  formCount: number;
+  authDetected: boolean;
+  authSignals: string[];
+  recommendedMode: string;
+  recommendedCategories: string[];
+  limitations: string[];
+}
+
+export interface SandboxPolicySummary {
+  default_whitebox: Record<string, unknown>;
+  default_blackbox: Record<string, unknown>;
+  dockerfiles: string[];
+  enforcement: string[];
+}
+
+export interface RunnerAgentSummary {
+  id: number;
+  agentKey: string;
+  displayName: string;
+  tokenPrefix: string;
+  hostname: string | null;
+  capabilities: string[];
+  status: string;
+  lastHeartbeatAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+}
+
+export interface RunnerAgentCreatedResponse {
+  agent: RunnerAgentSummary;
+  plaintextToken: string;
 }
 
 export interface BugReportSummary {
@@ -567,6 +612,7 @@ export const sentinelApi = {
       criticality: string;
       repositoryUrl?: string;
       verificationMethod?: string;
+      agentId?: string;
     },
   ) =>
     requestJson<AssetSummary>(
@@ -658,6 +704,8 @@ export const sentinelApi = {
       p95BudgetMs?: number;
       captureScreenshot?: boolean;
       enableBrowserCapture?: boolean;
+      captureTrace?: boolean;
+      executeMultiStepJourney?: boolean;
     } = {},
   ) =>
     requestJson<QaAssessmentResultResponse>(
@@ -857,4 +905,73 @@ export const sentinelApi = {
 
   listAuditLogs: (token: string) =>
     requestJson<AuditLogSummary[]>('/api/v1/audit-logs', {}, token),
+
+  getSandboxPolicy: () =>
+    requestJson<SandboxPolicySummary>('/api/v1/system/sandbox-policy'),
+
+  discoverTargetPreview: (
+    token: string,
+    projectKey: string,
+    payload: { targetUrl: string; hasRepositoryUrl?: boolean },
+  ) =>
+    requestJson<TargetDiscoverySummary>(
+      `/api/v1/projects/${projectKey}/discover-preview`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  discoverAssetStack: (token: string, projectKey: string, assetId: number) =>
+    requestJson<TargetDiscoverySummary>(
+      `/api/v1/projects/${projectKey}/assets/${assetId}/discover`,
+      { method: 'POST' },
+      token,
+    ),
+
+  listRunnerAgents: (token: string, orgSlug: string) =>
+    requestJson<RunnerAgentSummary[]>(`/api/v1/orgs/${orgSlug}/agents`, {}, token),
+
+  registerRunnerAgent: (
+    token: string,
+    orgSlug: string,
+    payload: {
+      displayName: string;
+      agentKey?: string;
+      hostname?: string;
+      capabilities?: string[];
+    },
+  ) =>
+    requestJson<RunnerAgentCreatedResponse>(
+      `/api/v1/orgs/${orgSlug}/agents/register`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  revokeRunnerAgent: (token: string, orgSlug: string, agentKey: string) =>
+    requestJson<RunnerAgentSummary>(
+      `/api/v1/orgs/${orgSlug}/agents/${agentKey}/revoke`,
+      { method: 'POST' },
+      token,
+    ),
+
+  downloadAuthenticatedArtifact: async (
+    token: string,
+    relativePath: string,
+    fileName: string,
+  ): Promise<void> => {
+    const response = await fetch(`${API_BASE}${relativePath}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) {
+      throw new ApiClientError(response.status, 'ARTIFACT_ERROR', `HTTP ${response.status}`);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  },
 };

@@ -19,7 +19,16 @@ public final class QaDtos {
     public record ExecuteQaRequest(
             @Min(50) @Max(30000) Long p95BudgetMs,
             Boolean captureScreenshot,
-            Boolean enableBrowserCapture) {
+            Boolean enableBrowserCapture,
+            Boolean captureTrace,
+            Boolean executeMultiStepJourney) {
+
+        public ExecuteQaRequest(
+                Long p95BudgetMs,
+                Boolean captureScreenshot,
+                Boolean enableBrowserCapture) {
+            this(p95BudgetMs, captureScreenshot, enableBrowserCapture, null, null);
+        }
     }
 
     public record TestExecutionSummary(
@@ -35,7 +44,28 @@ public final class QaDtos {
             String failureReason,
             String screenshotPath,
             String screenshotUrl,
-            Instant executedAt) {
+            Instant executedAt,
+            String tracePath,
+            String traceUrl) {
+
+        public TestExecutionSummary(
+                Long id,
+                String caseKey,
+                String title,
+                String suiteType,
+                String priority,
+                String executionBatchId,
+                String status,
+                long durationMs,
+                String browserOrClient,
+                String failureReason,
+                String screenshotPath,
+                String screenshotUrl,
+                Instant executedAt) {
+            this(id, caseKey, title, suiteType, priority, executionBatchId, status,
+                    durationMs, browserOrClient, failureReason, screenshotPath, screenshotUrl,
+                    executedAt, null, null);
+        }
     }
 
     public record BugReportSummary(

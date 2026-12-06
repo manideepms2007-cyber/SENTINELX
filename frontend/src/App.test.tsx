@@ -67,6 +67,23 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
       const url = String(input);
       const method = init?.method ?? 'GET';
 
+      if (url.endsWith('/api/v1/system/sandbox-policy')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                default_whitebox: { user: '10001:10001', network_mode: 'none' },
+                default_blackbox: { user: '10001:10001', network_mode: 'sentinelx-lab-net' },
+                dockerfiles: ['infrastructure/docker/security-worker.Dockerfile'],
+                enforcement: ['NON_ROOT_UID_10001', 'CAP_DROP_ALL', 'WHITEBOX_NETWORK_NONE'],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.endsWith('/api/v1/system/status')) {
         return Promise.resolve(
           new Response(
@@ -311,6 +328,28 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.includes('/qa-results') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assessment: currentAssessments[0] ?? null,
+                passedCount: 0,
+                failedCount: 0,
+                skippedCount: 0,
+                totalDurationMs: 0,
+                p95LatencyMs: 0,
+                accessibilityScore: 100,
+                executions: [],
+                bugs: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.includes('/execute-qa') && method === 'POST') {
         currentAssessments = currentAssessments.map((item) =>
           url.includes(item.assessmentKey)
@@ -344,6 +383,8 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                     failureReason: null,
                     screenshotPath: 'ASM-DEMO001-ui.png',
                     screenshotUrl: '/api/v1/assessments/ASM-DEMO001/screenshots/ASM-DEMO001-ui.png',
+                    tracePath: 'ASM-DEMO001-trace.zip',
+                    traceUrl: '/api/v1/assessments/ASM-DEMO001/traces/ASM-DEMO001-trace.zip',
                     executedAt: '2026-11-29T00:00:00Z',
                   },
                 ],
@@ -709,6 +750,69 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.includes('/discover') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                projectKey: 'JUICE_SHOP',
+                assetId: 101,
+                targetUrl: 'http://localhost:3001',
+                reachable: true,
+                httpStatus: 200,
+                pageTitle: 'OWASP Juice Shop',
+                detectedStack: ['Express.js (Node.js)', 'Angular'],
+                discoveredRoutes: ['http://localhost:3001/#/login'],
+                apiEndpoints: ['http://localhost:3001/rest/user/login'],
+                formCount: 1,
+                authDetected: true,
+                authSignals: ['HTML password login form detected'],
+                recommendedMode: 'BLACK_BOX',
+                recommendedCategories: ['FUNCTIONAL_QA', 'UI_TESTING', 'API_TESTING', 'SECURITY_TESTING'],
+                limitations: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      const agentsListMatch = url.match(/\/api\/v1\/orgs\/([^/]+)\/agents$/);
+      if (agentsListMatch && method === 'GET') {
+        const list = (globalThis as { __runnerAgents?: unknown[] }).__runnerAgents ?? [];
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: list }), { status: 200 }),
+        );
+      }
+
+      const agentRegMatch = url.match(/\/api\/v1\/orgs\/([^/]+)\/agents\/register$/);
+      if (agentRegMatch && method === 'POST') {
+        const parsed = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+        const createdAgent = {
+          id: 55,
+          agentKey: parsed.agentKey || 'runner-local-01',
+          displayName: parsed.displayName || 'Local Docker Runner',
+          tokenPrefix: 'sx_agent_demo',
+          hostname: null,
+          capabilities: ['DOCKER', 'PLAYWRIGHT', 'LOCALHOST'],
+          status: 'REGISTERED',
+          lastHeartbeatAt: null,
+          revokedAt: null,
+          createdAt: '2026-12-06T00:00:00Z',
+        };
+        (globalThis as { __runnerAgents?: unknown[] }).__runnerAgents = [createdAgent];
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: { agent: createdAgent, plaintextToken: 'sx_agent_demo_token_phase7' },
+            }),
+            { status: 201 },
+          ),
+        );
+      }
+
       if (url.endsWith('/ai/chat') && method === 'POST') {
         return Promise.resolve(
           new Response(
@@ -869,5 +973,47 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New Project' }));
     expect(await screen.findByText(/Created project ALPHA_WEB/i)).toBeInTheDocument();
     expect(screen.getByLabelText('Navbar Active Project')).toHaveValue('ALPHA_WEB');
+  });
+
+  it('verifies Phase 7 target auto-discovery, runner agent registration, and trace actions', async () => {
+    delete (globalThis as { __runnerAgents?: unknown[] }).__runnerAgents;
+    vi.stubGlobal('fetch', createEnterpriseFetchMock());
+
+    render(<App />);
+    expect(await screen.findByText(/Control Plane: ONLINE/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'secadmin' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
+    expect(await screen.findByText(/PHASE 7 ISOLATION & AGENTS ACTIVE/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Targets' }));
+    expect(await screen.findByText(/Hardened Container Isolation Policy/i)).toBeInTheDocument();
+
+    // Register a self-hosted runner agent
+    fireEvent.change(screen.getByLabelText('Runner Display Name'), {
+      target: { value: 'Local Docker Runner' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Register Runner Agent' }));
+    expect(await screen.findByTestId('agent-token-banner')).toHaveTextContent(
+      'sx_agent_demo_token_phase7',
+    );
+    expect(await screen.findByText('runner-local-01')).toBeInTheDocument();
+
+    // Verify ownership then trigger Target Auto-Discovery
+    fireEvent.click(await screen.findByRole('button', { name: 'Get Challenge' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Verify Ownership' }));
+    expect(await screen.findByText(/Verified & authorized asset #101/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Auto-Discover Stack' }));
+    expect((await screen.findAllByText(/Express\.js \(Node\.js\)/i)).length).toBeGreaterThan(0);
+    expect(await screen.findByText(/AUTH GATE DETECTED/i)).toBeInTheDocument();
+
+    // Launch assessment and run QA inside Monitor -> check Trace (.zip) button
+    fireEvent.click(screen.getByRole('button', { name: 'Assessments' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Launch Assessment' }));
+    expect((await screen.findAllByText(/ASM-DEMO001/i)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Live Monitor' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Run QA Engine' }));
+    expect(await screen.findByRole('button', { name: /Trace \(\.zip\)/i })).toBeInTheDocument();
   });
 });

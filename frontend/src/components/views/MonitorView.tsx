@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { FileCode2, Image as ImageIcon, Play, RefreshCw, ShieldAlert, Terminal, X } from 'lucide-react';
+import { Download, FileCode2, Image as ImageIcon, Play, RefreshCw, ShieldAlert, Terminal, X } from 'lucide-react';
 import {
   ApiClientError,
   sentinelApi,
@@ -48,11 +48,11 @@ export function MonitorView({
   const activeRunStatus = activeRun?.status ?? '';
   const activeRunCompletedAt = activeRun?.completedAt ?? '';
   const activeQaResult =
-    activeRun && qaResult?.assessment.assessmentKey === activeRun.assessmentKey ? qaResult : null;
+    activeRun && qaResult?.assessment?.assessmentKey === activeRun.assessmentKey ? qaResult : null;
   const activeSecResult =
-    activeRun && secResult?.assessment.assessmentKey === activeRun.assessmentKey ? secResult : null;
+    activeRun && secResult?.assessment?.assessmentKey === activeRun.assessmentKey ? secResult : null;
   const activeRawEvidence =
-    rawEvidence && activeSecResult?.scans.some((s) => s.id === rawEvidence.scanId)
+    rawEvidence && activeSecResult?.scans?.some((s) => s.id === rawEvidence.scanId)
       ? rawEvidence
       : null;
 
@@ -94,6 +94,8 @@ export function MonitorView({
         p95BudgetMs: 2000,
         captureScreenshot: true,
         enableBrowserCapture: true,
+        captureTrace: true,
+        executeMultiStepJourney: true,
       });
       setQaResult(res);
       await onRefresh();
@@ -163,6 +165,17 @@ export function MonitorView({
     } catch (err) {
       onError(
         err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Unable to load screenshot',
+      );
+    }
+  }
+
+  async function handleDownloadTrace(url: string, traceFileName: string) {
+    try {
+      await sentinelApi.downloadAuthenticatedArtifact(token, url, traceFileName);
+      onStatus(`Downloaded Playwright trace bundle ${traceFileName}`);
+    } catch (err) {
+      onError(
+        err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Unable to download Playwright trace',
       );
     }
   }
@@ -419,22 +432,39 @@ export function MonitorView({
                           />
                         </td>
                         <td className="py-2 text-right">
-                          {exec.screenshotUrl ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void handleOpenScreenshot(
-                                  exec.screenshotUrl as string,
-                                  `${activeRun.assessmentKey} · ${exec.caseKey}`,
-                                )
-                              }
-                              className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
-                            >
-                              <ImageIcon className="h-3 w-3 text-[#A3E635]" /> Screenshot
-                            </button>
-                          ) : (
-                            <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {exec.screenshotUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleOpenScreenshot(
+                                    exec.screenshotUrl as string,
+                                    `${activeRun.assessmentKey} · ${exec.caseKey}`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
+                              >
+                                <ImageIcon className="h-3 w-3 text-[#A3E635]" /> Screenshot
+                              </button>
+                            )}
+                            {exec.traceUrl && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDownloadTrace(
+                                    exec.traceUrl as string,
+                                    exec.tracePath ?? `${activeRun.assessmentKey}-trace.zip`,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 rounded border border-sky-500/40 px-2 py-1 text-[11px] text-sky-300 hover:bg-sky-500/10"
+                              >
+                                <Download className="h-3 w-3" /> Trace (.zip)
+                              </button>
+                            )}
+                            {!exec.screenshotUrl && !exec.traceUrl && (
+                              <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}

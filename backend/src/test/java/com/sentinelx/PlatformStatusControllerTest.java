@@ -54,10 +54,20 @@ class PlatformStatusControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data", hasSize(5)))
-                .andExpect(jsonPath("$.data[2].targetPhase").value(6))
+                .andExpect(jsonPath("$.data[1].targetPhase").value(7))
+                .andExpect(jsonPath("$.data[2].targetPhase").value(7))
                 .andExpect(jsonPath("$.data[2].status").value("ACTIVE"))
                 .andExpect(jsonPath("$.data[3].id").value("ai-engine"))
                 .andExpect(jsonPath("$.data[3].status").value("ACTIVE"));
+    }
+
+    @Test
+    void sandboxPolicyEndpointReturnsHardenedContainerDefaults() throws Exception {
+        mockMvc.perform(get("/api/v1/system/sandbox-policy"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.default_whitebox.user").value("10001:10001"))
+                .andExpect(jsonPath("$.data.default_whitebox.network_mode").value("none"));
     }
 
     @Test

@@ -48,7 +48,7 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Phase 5.5 Stabilized Baseline — Phases 0–6 & AI Copilot Operational)
+## Quick Start (Phase 7 Baseline — Container Isolation, Multi-Step QA, Discovery & Runner Agents Operational)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
@@ -68,15 +68,15 @@ Linux / macOS / CI hosts can start or stop services with `./scripts/dev-up.sh co
 
 ### Run Services Locally (Multi-Tenant Control Plane + Authenticated Worker)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, authenticates worker calls with `X-SentinelX-Worker-Token`, and applies Flyway migrations `V1`–`V7`.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, authenticates worker calls with `X-SentinelX-Worker-Token`, and applies Flyway migrations `V1`–`V8`.)*
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
-   - Public Status & Catalog: `/actuator/health`, `/api/v1/system/status`, `/api/v1/system/testing-categories`, `/api/v1/system/databases/health`
+   - Public Status & Catalog: `/actuator/health`, `/api/v1/system/status`, `/api/v1/system/sandbox-policy`, `/api/v1/system/testing-categories`, `/api/v1/system/databases/health`
    - Auth Endpoints: `/api/v1/auth/register` *(auto-provisions isolated personal Workspace Org; first instance user bootstraps `ADMINISTRATOR`)*, `/api/v1/auth/login`, `/api/v1/auth/refresh`, `/api/v1/auth/logout`, `/api/v1/auth/me`
-   - Organizations & Scoped CI/CD API Keys: `/api/v1/orgs/**`, `/api/v1/orgs/{slug}/members`, `/api/v1/orgs/{slug}/api-keys` (`X-API-Key: sx_live_*`)
-   - Tenant Governance, Self-Service Verification & Unified Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
-   - Phase 4 QA Execution, Evidence & Defects: `/api/v1/assessments/{key}/execute-qa`, `/api/v1/assessments/{key}/qa-results`, `/api/v1/assessments/{key}/screenshots/{fileName}`, `/api/v1/projects/{key}/bugs`, `/api/v1/projects/{key}/bugs/{id}/status`
+   - Organizations, Scoped CI/CD API Keys & Runner Agents: `/api/v1/orgs/**`, `/api/v1/orgs/{slug}/members`, `/api/v1/orgs/{slug}/api-keys` (`X-API-Key: sx_live_*`), `/api/v1/orgs/{slug}/agents/register|revoke`, `/api/v1/agents/{agentKey}/heartbeat` (`X-SentinelX-Agent-Token: sx_agent_*`)
+   - Tenant Governance, Target Auto-Discovery, Verification & Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/discover-preview`, `/api/v1/projects/{key}/assets/{id}/discover|verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
+   - Phase 4/7 QA Execution, Screenshots, `.zip` Traces & Defects: `/api/v1/assessments/{key}/execute-qa`, `/api/v1/assessments/{key}/qa-results`, `/api/v1/assessments/{key}/screenshots/{fileName}`, `/api/v1/assessments/{key}/traces/{fileName}`, `/api/v1/projects/{key}/bugs`, `/api/v1/projects/{key}/bugs/{id}/status`
    - Phase 5 White-Box SAST, SCA & Secret Scanning: `/api/v1/assessments/{key}/execute-security`, `/api/v1/assessments/{key}/security-results`, `/api/v1/projects/{key}/scans`, `/api/v1/projects/{key}/vulnerabilities`, `/api/v1/projects/{key}/vulnerabilities/{id}/status`, `/api/v1/scans/{scanId}/raw-evidence`
    - Phase 6 Black-Box DAST & API Security Testing: `/api/v1/assessments/{key}/execute-dast`, `POST http://127.0.0.1:8000/api/v1/scans/blackbox` (`OWASP_ZAP`, `API_SECURITY`)
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`

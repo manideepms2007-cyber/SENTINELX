@@ -60,6 +60,10 @@ public class TestExecutionEntity {
     @Column(name = "screenshot_path", length = 255)
     private String screenshotPath;
 
+    @Size(max = 512)
+    @Column(name = "trace_path", length = 512)
+    private String tracePath;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "executed_by")
     private UserEntity executedBy;
@@ -137,6 +141,14 @@ public class TestExecutionEntity {
 
     public void setScreenshotPath(String screenshotPath) {
         this.screenshotPath = screenshotPath;
+    }
+
+    public String getTracePath() {
+        return tracePath;
+    }
+
+    public void setTracePath(String tracePath) {
+        this.tracePath = tracePath;
     }
 
     public UserEntity getExecutedBy() {

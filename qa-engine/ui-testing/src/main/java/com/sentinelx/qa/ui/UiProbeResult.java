@@ -17,5 +17,23 @@ public record UiProbeResult(
         String screenshotPath,
         AccessibilityAuditResult accessibilityAudit,
         List<String> consoleErrors,
-        String failureReason) {
+        String failureReason,
+        String tracePath) {
+
+    public UiProbeResult(
+            String url,
+            String browserEngine,
+            String pageTitle,
+            int httpStatus,
+            long durationMs,
+            boolean passed,
+            int interactiveElementCount,
+            int consoleErrorCount,
+            String screenshotPath,
+            AccessibilityAuditResult accessibilityAudit,
+            List<String> consoleErrors,
+            String failureReason) {
+        this(url, browserEngine, pageTitle, httpStatus, durationMs, passed, interactiveElementCount,
+                consoleErrorCount, screenshotPath, accessibilityAudit, consoleErrors, failureReason, null);
+    }
 }

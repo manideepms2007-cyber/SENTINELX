@@ -131,6 +131,60 @@ public class SecurityEngineClient {
                 "Invalid AI copilot chat request");
     }
 
+    public TargetDiscoveryResponse discoverTarget(
+            String targetUrl,
+            List<String> authorizedTargets,
+            boolean hasRepositoryUrl) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("target_url", targetUrl);
+        body.put("authorized_targets", authorizedTargets);
+        body.put("has_repository_url", hasRepositoryUrl);
+        return postWorker("/api/v1/discover/target", body, TargetDiscoveryResponse.class,
+                "Invalid target auto-discovery request");
+    }
+
+    public SandboxPolicyResponse getSandboxPolicy() {
+        return getWorker("/api/v1/sandbox/policy", SandboxPolicyResponse.class);
+    }
+
+    private <T> T getWorker(String path, Class<T> responseType) {
+        String endpoint = workerBaseUrl + path;
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) URI.create(endpoint).toURL().openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(requestTimeoutMillis);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Connection", "close");
+            if (!workerSharedToken.isBlank()) {
+                conn.setRequestProperty("X-SentinelX-Worker-Token", workerSharedToken);
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String responseBody = stream == null
+                    ? ""
+                    : new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            if (code < 200 || code >= 300) {
+                throw new UpstreamServiceException(
+                        "Python security engine returned HTTP " + code + ": "
+                                + extractDetail(responseBody, "Worker GET error"));
+            }
+            return objectMapper.readValue(responseBody, responseType);
+        } catch (IOException ex) {
+            String detail = ex.getMessage() != null && !ex.getMessage().isBlank()
+                    ? ex.getMessage()
+                    : ex.getClass().getSimpleName();
+            throw new UpstreamServiceException(
+                    "Unable to reach Python security engine at " + endpoint + ": " + detail, ex);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
     private <T> T postWorker(
             String path,
             Map<String, Object> body,
@@ -297,5 +351,30 @@ public class SecurityEngineClient {
             String purl,
             @JsonProperty("file_path") String filePath,
             @JsonProperty("line_number") Integer lineNumber) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record TargetDiscoveryResponse(
+            @JsonProperty("target_url") String targetUrl,
+            boolean reachable,
+            @JsonProperty("http_status") int httpStatus,
+            @JsonProperty("page_title") String pageTitle,
+            @JsonProperty("detected_stack") List<String> detectedStack,
+            @JsonProperty("discovered_routes") List<String> discoveredRoutes,
+            @JsonProperty("api_endpoints") List<String> apiEndpoints,
+            List<Map<String, Object>> forms,
+            @JsonProperty("auth_detected") boolean authDetected,
+            @JsonProperty("auth_signals") List<String> authSignals,
+            @JsonProperty("recommended_mode") String recommendedMode,
+            @JsonProperty("recommended_categories") List<String> recommendedCategories,
+            List<String> limitations) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record SandboxPolicyResponse(
+            @JsonProperty("default_whitebox") Map<String, Object> defaultWhitebox,
+            @JsonProperty("default_blackbox") Map<String, Object> defaultBlackbox,
+            List<String> dockerfiles,
+            List<String> enforcement) {
     }
 }

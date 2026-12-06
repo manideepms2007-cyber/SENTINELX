@@ -2,9 +2,12 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.authentication.RoleType;
 import com.sentinelx.common.ApiResponse;
+import com.sentinelx.common.UpstreamServiceException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -21,16 +24,32 @@ public class PlatformStatusController {
     private final String architecture;
     private final String currentPhase;
     private final boolean strictAllowlist;
+    private final ObjectProvider<SecurityEngineClient> securityEngineClientProvider;
 
     public PlatformStatusController(
-            @Value("${sentinelx.platform.version:0.1.0-SNAPSHOT}") String version,
-            @Value("${sentinelx.platform.architecture:modular-monolith}") String architecture,
-            @Value("${sentinelx.platform.current-phase:PHASE_1_INITIALIZATION}") String currentPhase,
-            @Value("${sentinelx.security.strict-allowlist:true}") boolean strictAllowlist) {
+            String version,
+            String architecture,
+            String currentPhase,
+            boolean strictAllowlist) {
         this.version = version;
         this.architecture = architecture;
         this.currentPhase = currentPhase;
         this.strictAllowlist = strictAllowlist;
+        this.securityEngineClientProvider = null;
+    }
+
+    @Autowired
+    public PlatformStatusController(
+            @Value("${sentinelx.platform.version:0.1.0-SNAPSHOT}") String version,
+            @Value("${sentinelx.platform.architecture:modular-monolith}") String architecture,
+            @Value("${sentinelx.platform.current-phase:PHASE_7_ISOLATION_QA_AGENTS}") String currentPhase,
+            @Value("${sentinelx.security.strict-allowlist:true}") boolean strictAllowlist,
+            ObjectProvider<SecurityEngineClient> securityEngineClientProvider) {
+        this.version = version;
+        this.architecture = architecture;
+        this.currentPhase = currentPhase;
+        this.strictAllowlist = strictAllowlist;
+        this.securityEngineClientProvider = securityEngineClientProvider;
     }
 
     @GetMapping("/status")
@@ -50,12 +69,17 @@ public class PlatformStatusController {
                 new ModuleDescriptor(
                         "control-plane", "Spring Boot Control Plane", "Backend", "Java 21", "ACTIVE", 1),
                 new ModuleDescriptor(
-                        "qa-engine", "QA Automation Framework", "Quality", "Java 21 / Playwright", "ACTIVE", 4),
+                        "qa-engine",
+                        "QA Automation Framework",
+                        "Quality",
+                        "Java 21 / Playwright Tracing, Selenium WebDriver & OpenAPI Contract",
+                        "ACTIVE",
+                        7),
                 new ModuleDescriptor(
                         "security-engine", "Vulnerability, SAST/SCA & DAST Engine",
                         "Cybersecurity",
-                        "Python 3.12 / FastAPI (OWASP ZAP, API Security, Semgrep, Trivy, Gitleaks)",
-                        "ACTIVE", 6),
+                        "Python 3.12 / FastAPI (Container Sandbox, Target Auto-Discovery, OWASP ZAP, Semgrep, Trivy, Gitleaks)",
+                        "ACTIVE", 7),
                 new ModuleDescriptor(
                         "ai-engine",
                         "AI Threat Intelligence, Copilot, Auto-Fix & Optimizer Engine",
@@ -73,6 +97,48 @@ public class PlatformStatusController {
                 .map(role -> Map.of("role", role.name(), "description", role.getDescription()))
                 .toList();
         return ApiResponse.ok(roles);
+    }
+
+    @GetMapping("/sandbox-policy")
+    public ApiResponse<SecurityEngineClient.SandboxPolicyResponse> getSandboxPolicy() {
+        SecurityEngineClient client = securityEngineClientProvider != null
+                ? securityEngineClientProvider.getIfAvailable()
+                : null;
+        if (client != null) {
+            try {
+                return ApiResponse.ok(client.getSandboxPolicy());
+            } catch (UpstreamServiceException ignored) {
+                // Return baseline control-plane policy envelope when worker is starting up.
+            }
+        }
+        return ApiResponse.ok(new SecurityEngineClient.SandboxPolicyResponse(
+                Map.of(
+                        "user", "10001:10001",
+                        "network_mode", "none",
+                        "read_only_root", true,
+                        "mount_docker_socket", false,
+                        "pids_limit", 128,
+                        "memory", "512m",
+                        "cpus", "1.0"),
+                Map.of(
+                        "user", "10001:10001",
+                        "network_mode", "sentinelx-lab-net",
+                        "read_only_root", true,
+                        "mount_docker_socket", false,
+                        "pids_limit", 128,
+                        "memory", "512m",
+                        "cpus", "1.0"),
+                List.of(
+                        "infrastructure/docker/security-worker.Dockerfile",
+                        "infrastructure/docker/backend.Dockerfile",
+                        "infrastructure/docker/frontend.Dockerfile"),
+                List.of(
+                        "NON_ROOT_UID_10001",
+                        "CAP_DROP_ALL",
+                        "NO_NEW_PRIVILEGES",
+                        "READ_ONLY_ROOT",
+                        "NO_DOCKER_SOCKET",
+                        "WHITEBOX_NETWORK_NONE")));
     }
 }
 

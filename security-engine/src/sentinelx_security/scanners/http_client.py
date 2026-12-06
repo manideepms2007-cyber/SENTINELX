@@ -160,7 +160,9 @@ def scoped_http_request(
         )
         ssl_ctx = _build_ssl_context(verify=verify_tls)
         opener = urllib.request.build_opener(
-            _NoRedirectHandler(), urllib.request.HTTPSHandler(context=ssl_ctx)
+            urllib.request.ProxyHandler({}),
+            _NoRedirectHandler(),
+            urllib.request.HTTPSHandler(context=ssl_ctx),
         )
         try:
             with opener.open(request, timeout=timeout_s) as resp:

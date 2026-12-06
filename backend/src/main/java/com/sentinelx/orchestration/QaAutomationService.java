@@ -51,6 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class QaAutomationService {
 
     private static final Pattern SAFE_PNG_NAME = Pattern.compile("^[A-Za-z0-9._-]+\\.png$");
+    private static final Pattern SAFE_ZIP_NAME = Pattern.compile("^[A-Za-z0-9._-]+\\.zip$");
 
     private final AssessmentRepository assessmentRepository;
     private final ProjectRepository projectRepository;
@@ -128,6 +129,18 @@ public class QaAutomationService {
             }
             assessmentRepository.saveAndFlush(assessment);
 
+            Map<String, String> parentStatuses = new LinkedHashMap<>();
+            String parentKey = null;
+            if (assessment.getParentAssessment() != null) {
+                parentKey = assessment.getParentAssessment().getAssessmentKey();
+                for (TestExecutionEntity prev : testExecutionRepository.findByAssessmentIdOrderByExecutedAtDesc(
+                        assessment.getParentAssessment().getId())) {
+                    if (prev.getTestCase() != null) {
+                        parentStatuses.putIfAbsent(prev.getTestCase().getCaseKey(), prev.getStatus());
+                    }
+                }
+            }
+
             return new AssessmentSnapshot(
                     assessment.getId(),
                     assessment.getAssessmentKey(),
@@ -135,9 +148,8 @@ public class QaAutomationService {
                     asset.getBaseUrlOrHost(),
                     assessment.getMode(),
                     Set.copyOf(assessment.getCategoriesJson()),
-                    assessment.getParentAssessment() != null
-                            ? assessment.getParentAssessment().getAssessmentKey()
-                            : null);
+                    parentKey,
+                    Map.copyOf(parentStatuses));
         }));
 
         redisStateService.setAssessmentState(
@@ -150,6 +162,10 @@ public class QaAutomationService {
         long p95BudgetMs = (request != null && request.p95BudgetMs() != null) ? request.p95BudgetMs() : 2_000L;
         boolean captureShot = request == null || !Boolean.FALSE.equals(request.captureScreenshot());
         boolean enableBrowserCapture = request != null && Boolean.TRUE.equals(request.enableBrowserCapture());
+        boolean captureTrace = (request != null && request.captureTrace() != null)
+                ? request.captureTrace()
+                : (enableBrowserCapture && captureShot);
+        boolean multiStep = request != null && Boolean.TRUE.equals(request.executeMultiStepJourney());
 
         ProbeBatchOutcome outcome;
         try {
@@ -161,7 +177,10 @@ public class QaAutomationService {
                     p95BudgetMs,
                     captureShot,
                     enableBrowserCapture,
-                    snapshot.parentAssessmentKey());
+                    snapshot.parentAssessmentKey(),
+                    captureTrace,
+                    multiStep,
+                    snapshot.parentCheckStatuses());
         } catch (Exception ex) {
             recordQaFailure(snapshot, principal, ipAddress, ex.getMessage());
             if (ex instanceof RuntimeException runtimeEx) {
@@ -205,6 +224,7 @@ public class QaAutomationService {
                 exec.setBrowserOrClient(check.browserOrClient());
                 exec.setFailureReason(check.failureReason());
                 exec.setScreenshotPath(check.screenshotFileName());
+                exec.setTracePath(check.traceFileName());
                 exec.setExecutedBy(actor);
                 executionsByCase.put(check.caseKey(), testExecutionRepository.saveAndFlush(exec));
             }
@@ -336,20 +356,37 @@ public class QaAutomationService {
             String assessmentKey,
             String fileName,
             SentinelUserPrincipal principal) {
+        return loadAssessmentArtifactBytes(assessmentKey, fileName, SAFE_PNG_NAME, "Screenshot", principal);
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] loadTraceBytes(
+            String assessmentKey,
+            String fileName,
+            SentinelUserPrincipal principal) {
+        return loadAssessmentArtifactBytes(assessmentKey, fileName, SAFE_ZIP_NAME, "Playwright trace", principal);
+    }
+
+    private byte[] loadAssessmentArtifactBytes(
+            String assessmentKey,
+            String fileName,
+            Pattern allowedPattern,
+            String artifactLabel,
+            SentinelUserPrincipal principal) {
         AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
         tenantAccessService.requireProjectRead(assessment.getProject(), principal);
-        if (fileName == null || !SAFE_PNG_NAME.matcher(fileName).matches()) {
-            throw new IllegalArgumentException("Invalid screenshot filename");
+        if (fileName == null || !allowedPattern.matcher(fileName).matches()) {
+            throw new IllegalArgumentException("Invalid " + artifactLabel + " filename");
         }
         Path root = probeExecutor.getScreenshotRootDir();
         Path filePath = root.resolve(assessment.getAssessmentKey()).resolve(fileName).normalize();
         if (!filePath.startsWith(root) || !Files.isRegularFile(filePath)) {
-            throw new ResourceNotFoundException("Screenshot not found: " + fileName);
+            throw new ResourceNotFoundException(artifactLabel + " not found: " + fileName);
         }
         try {
             return Files.readAllBytes(filePath);
         } catch (IOException ex) {
-            throw new ResourceNotFoundException("Unable to read screenshot: " + fileName);
+            throw new ResourceNotFoundException("Unable to read " + artifactLabel + ": " + fileName);
         }
     }
 
@@ -407,6 +444,10 @@ public class QaAutomationService {
         String shotUrl = (shotName != null && !shotName.isBlank())
                 ? "/api/v1/assessments/" + assessmentKey + "/screenshots/" + shotName
                 : null;
+        String traceName = entity.getTracePath();
+        String traceUrl = (traceName != null && !traceName.isBlank())
+                ? "/api/v1/assessments/" + assessmentKey + "/traces/" + traceName
+                : null;
         return new TestExecutionSummary(
                 entity.getId(),
                 entity.getTestCase().getCaseKey(),
@@ -420,7 +461,9 @@ public class QaAutomationService {
                 entity.getFailureReason(),
                 shotName,
                 shotUrl,
-                entity.getExecutedAt());
+                entity.getExecutedAt(),
+                traceName,
+                traceUrl);
     }
 
     private static BugReportSummary toBugSummary(BugReportEntity bug) {
@@ -494,6 +537,7 @@ public class QaAutomationService {
             String targetUrl,
             String mode,
             Set<String> categories,
-            String parentAssessmentKey) {
+            String parentAssessmentKey,
+            Map<String, String> parentCheckStatuses) {
     }
 }
