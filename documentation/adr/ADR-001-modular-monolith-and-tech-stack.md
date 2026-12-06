@@ -1,6 +1,6 @@
 # ADR-001: Modular Monolith Control Plane + Python Execution Plane + Profile-Gated Compose
 
-- **Status:** Accepted (Phase 1)
+- **Status:** Accepted
 - **Context:** SentinelX targets a 16 GB RAM Windows 11 development workstation while integrating Java enterprise/QA tools, Python security/ML ecosystems, four database engines, Kafka, and containerized security labs.
 
 ## Decision
@@ -13,5 +13,5 @@
 
 ## Consequences
 - Single-command startup and low idle memory footprint (~1-2 GB during active dev instead of >8 GB).
-- Clear migration path to Kubernetes microservices in Phase 14.
+- Clear migration path to Kubernetes microservices as scale demands.
 

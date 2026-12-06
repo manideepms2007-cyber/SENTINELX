@@ -1,4 +1,4 @@
-"""Authorized Phase 6 API Security adapter (JWT, BOLA/IDOR, BFLA, Error & Rate-Limit probes)."""
+"""Authorized API Security adapter (JWT, BOLA/IDOR, BFLA, Error & Rate-Limit probes)."""
 
 from __future__ import annotations
 

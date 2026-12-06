@@ -275,7 +275,7 @@ export interface SystemStatusSummary {
   platform: string;
   version: string;
   architecture: string;
-  currentPhase: string;
+  platformMode: string;
   strictAllowlistEnabled: boolean;
   javaVersion?: string;
 }
@@ -287,7 +287,7 @@ export interface PlatformModuleDescriptor {
   runtime?: string;
   stack?: string;
   status: string;
-  targetPhase: number;
+  supportTier: string;
 }
 
 export interface DatabaseHealthSummary {

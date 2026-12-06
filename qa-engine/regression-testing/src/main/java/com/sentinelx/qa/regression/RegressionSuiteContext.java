@@ -13,7 +13,7 @@ public record RegressionSuiteContext(
 
     public static RegressionSuiteContext smokeContext() {
         return new RegressionSuiteContext(
-                "phase1-smoke-suite",
+                "default-smoke-suite",
                 UiDriverConfig.defaultLocalConfig(),
                 TargetScopeGuard.localLabOnly());
     }

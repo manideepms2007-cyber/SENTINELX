@@ -93,7 +93,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                 platform: 'SENTINELX',
                 version: '0.1.0-SNAPSHOT',
                 architecture: 'modular-monolith',
-                currentPhase: 'PHASE_4_QA_AUTOMATION_ENGINE',
+                platformMode: 'ENTERPRISE_MULTI_TENANT',
                 strictAllowlistEnabled: true,
               },
             }),
@@ -391,7 +391,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                 bugs: [
                   {
                     id: 801,
-                    bugKey: 'BUG-PHASE401',
+                    bugKey: 'BUG-QA401',
                     projectKey: 'JUICE_SHOP',
                     testExecutionId: 902,
                     caseKey: 'QA-A11Y-01',
@@ -419,7 +419,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
               data: [
                 {
                   id: 801,
-                  bugKey: 'BUG-PHASE401',
+                  bugKey: 'BUG-QA401',
                   projectKey: 'JUICE_SHOP',
                   testExecutionId: 902,
                   caseKey: 'QA-A11Y-01',
@@ -806,7 +806,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
           new Response(
             JSON.stringify({
               success: true,
-              data: { agent: createdAgent, plaintextToken: 'sx_agent_demo_token_phase7' },
+              data: { agent: createdAgent, plaintextToken: 'sx_agent_demo_token_runner' },
             }),
             { status: 201 },
           ),
@@ -872,11 +872,11 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
     expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
 
-    // 4. Inspect persisted Phase 4 QA defect + AI Bug Fix + Phase 5 vulnerability + severity filter reset + sample findings
+    // 4. Inspect persisted QA defect + AI Bug Fix + SAST/DAST vulnerability + severity filter reset + sample findings
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
-    expect((await screen.findAllByText(/BUG-PHASE401/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/BUG-QA401/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'AI Fix Error' }));
-    expect(await screen.findByText(/Generated AI patch for QA defect BUG-PHASE401/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Generated AI patch for QA defect BUG-QA401/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Security Vulnerabilities/i }));
     expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText('Filter vulnerabilities by severity'), {
@@ -920,13 +920,13 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Test Library' }));
     expect(await screen.findByRole('heading', { name: /Security & QA Test Library/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Test Suites \(28\)/i })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Filter tests by phase readiness'), {
+    fireEvent.change(screen.getByLabelText('Filter tests by availability'), {
       target: { value: 'ACTIVE' },
     });
     expect(screen.queryByText(/SX-LLM-001/i)).not.toBeInTheDocument();
     expect(screen.getByText(/SX-DAST-023/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Filter tests by phase readiness'), {
-      target: { value: 'UPCOMING' },
+    fireEvent.change(screen.getByLabelText('Filter tests by availability'), {
+      target: { value: 'PREVIEW' },
     });
     expect(screen.getByText(/SX-CONT-019/i)).toBeInTheDocument();
     expect(screen.getByText(/SX-CHAOS-028/i)).toBeInTheDocument();
@@ -975,7 +975,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     expect(screen.getByLabelText('Navbar Active Project')).toHaveValue('ALPHA_WEB');
   });
 
-  it('verifies Phase 7 target auto-discovery, runner agent registration, and trace actions', async () => {
+  it('verifies target auto-discovery, runner agent registration, and trace actions', async () => {
     delete (globalThis as { __runnerAgents?: unknown[] }).__runnerAgents;
     vi.stubGlobal('fetch', createEnterpriseFetchMock());
 
@@ -985,7 +985,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'secadmin' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
-    expect(await screen.findByText(/PHASE 7 ISOLATION & AGENTS ACTIVE/i)).toBeInTheDocument();
+    expect(await screen.findByText(/SANDBOX ISOLATION & AGENTS ACTIVE/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Targets' }));
     expect(await screen.findByText(/Hardened Container Isolation Policy/i)).toBeInTheDocument();
@@ -996,7 +996,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: 'Register Runner Agent' }));
     expect(await screen.findByTestId('agent-token-banner')).toHaveTextContent(
-      'sx_agent_demo_token_phase7',
+      'sx_agent_demo_token_runner',
     );
     expect(await screen.findByText('runner-local-01')).toBeInTheDocument();
 

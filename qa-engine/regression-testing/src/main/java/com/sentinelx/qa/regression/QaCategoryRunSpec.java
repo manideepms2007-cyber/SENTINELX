@@ -5,7 +5,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Parameters for executing a Phase 4+ QA assessment sweep across UI, API, and quality probes.
+ * Parameters for executing an automated QA assessment sweep across UI, API, and quality probes.
  */
 public record QaCategoryRunSpec(
         String assessmentKey,
@@ -43,7 +43,7 @@ public record QaCategoryRunSpec(
                 mode, captureScreenshot, parentAssessmentKey, false, false, Map.of());
     }
 
-    public QaCategoryRunSpec withPhase7Options(
+    public QaCategoryRunSpec withExecutionOptions(
             boolean traceEnabled,
             boolean multiStepEnabled,
             Map<String, String> baselineStatuses) {

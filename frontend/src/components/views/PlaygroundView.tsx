@@ -55,7 +55,7 @@ export function PlaygroundView({
       const response = await sentinelApi.validateScope(token, projectKey, targetUrl.trim());
       setResult(response);
       onStatus(
-        `Scope guard ALLOWED ${response.host} (matched Asset #${response.matchedAssetId}). Active payload execution attaches in Phase 4-6 workers.`,
+        `Scope guard ALLOWED ${response.host} (matched Asset #${response.matchedAssetId}). Active payload execution runs through authorized workers.`,
       );
     } catch (err) {
       const msg = err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Blocked';

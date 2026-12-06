@@ -52,13 +52,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 6 verification covering Black-Box OWASP ZAP & API Security DAST dispatch,
- * Flyway V6 DAST metadata persistence, MongoDB evidence storage, Neo4j graph linking,
+ * End-to-end verification covering Black-Box OWASP ZAP & API Security DAST dispatch,
+ * DAST metadata persistence, MongoDB evidence storage, Neo4j graph linking,
  * out-of-scope endpoint blocking, and cross-tenant isolation.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase6BlackBoxDastIntegrationTest {
+class BlackBoxDastIntegrationTest {
 
     private static HttpServer mockWorkerServer;
     private static final AtomicReference<String> LAST_CORR_ID = new AtomicReference<>();
@@ -196,7 +196,7 @@ class Phase6BlackBoxDastIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
         String ownerUser = "dastowner_" + suffix;
         String otherUser = "dastother_" + suffix;
-        String password = "S3ntinelX!Phase6";
+        String password = "S3ntinelX!DastRun";
         String projectKey = "BB6_" + suffix.toUpperCase();
         List<String> createdUsers = new ArrayList<>();
         List<String> createdAssessments = new ArrayList<>();
@@ -209,7 +209,7 @@ class Phase6BlackBoxDastIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", ownerUser,
                                     "email", ownerUser + "@sentinelx.local",
-                                    "fullName", "Phase6 Owner",
+                                    "fullName", "DAST Owner",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -221,7 +221,7 @@ class Phase6BlackBoxDastIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", otherUser,
                                     "email", otherUser + "@sentinelx.local",
-                                    "fullName", "Phase6 Intruder",
+                                    "fullName", "DAST Intruder",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -232,7 +232,7 @@ class Phase6BlackBoxDastIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "Phase 6 DAST Project",
+                                    "name", "BlackBox DAST Project",
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated());
 
@@ -291,11 +291,11 @@ class Phase6BlackBoxDastIntegrationTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.errorCode").value("SCOPE_VIOLATION"));
 
-            // Execute Phase 6 DAST + API Security scan with correlation header
+            // Execute DAST + API Security scan with correlation header
             MvcResult scanExecRes = mockMvc.perform(
                             post("/api/v1/assessments/" + assessmentKey + "/execute-dast")
                                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
-                                    .header("X-Correlation-ID", "phase6-corr-" + suffix)
+                                    .header("X-Correlation-ID", "dast-corr-" + suffix)
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"profile\":\"SAFE\",\"apiEndpoints\":[\"/api/users/1\"]}"))
                     .andExpect(status().isOk())
@@ -308,7 +308,7 @@ class Phase6BlackBoxDastIntegrationTest {
                     .andExpect(jsonPath("$.data.vulnerabilities[*].endpointUrl",
                             hasItem("http://localhost:3001/api/users/1")))
                     .andReturn();
-            assertEquals("phase6-corr-" + suffix, LAST_CORR_ID.get());
+            assertEquals("dast-corr-" + suffix, LAST_CORR_ID.get());
 
             JsonNode scanData = readData(scanExecRes);
             long firstScanId = scanData.get("scans").get(0).get("id").asLong();

@@ -202,13 +202,13 @@ def list_engines() -> dict[str, object]:
             {
                 "id": "vulnerability-scanner",
                 "status": "ACTIVE",
-                "target_phase": 5,
+                "support_tier": "GA",
                 "capabilities": ["SEMGREP_SAST", "TRIVY_SCA", "GITLEAKS_SECRETS"],
             },
             {
                 "id": "api-security",
                 "status": "ACTIVE",
-                "target_phase": 6,
+                "support_tier": "GA",
                 "capabilities": [
                     "OWASP_ZAP_DAST",
                     "BOLA_IDOR_CHECK",
@@ -220,7 +220,7 @@ def list_engines() -> dict[str, object]:
             {
                 "id": "network-security",
                 "status": "ACTIVE",
-                "target_phase": 7,
+                "support_tier": "GA",
                 "capabilities": [
                     "CONTAINER_SANDBOX_ISOLATION",
                     "NON_ROOT_EPHEMERAL_POLICY",
@@ -231,7 +231,7 @@ def list_engines() -> dict[str, object]:
             {
                 "id": "ai-engine",
                 "status": "ACTIVE",
-                "target_phase": 8,
+                "support_tier": "GA",
                 "capabilities": [
                     "THREAT_INTELLIGENCE",
                     "SECURITY_CHATBOT",
@@ -239,7 +239,7 @@ def list_engines() -> dict[str, object]:
                     "AI_CODE_OPTIMIZER",
                 ],
             },
-            {"id": "forensics-engine", "status": "INITIALIZED", "target_phase": 9},
+            {"id": "forensics-engine", "status": "INITIALIZED", "support_tier": "PREVIEW"},
         ],
     }
 

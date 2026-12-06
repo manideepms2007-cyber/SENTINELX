@@ -1,4 +1,4 @@
 # Authentication & Authorization Module Boundary
 
-In the modular monolith, authentication domain models live in `com.sentinelx.authentication` (`RoleType` today; password hashing, JWT issuance/refresh, account lockout, and RBAC enforcement in Phase 3).
+In the modular monolith, authentication domain models and security controls live in `com.sentinelx.authentication` (`RoleType`, password hashing, HS256 JWT issuance/refresh rotation, account lockout, scoped API keys, and RBAC enforcement).
 

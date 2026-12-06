@@ -56,7 +56,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Orchestrates Phase 5 white-box SAST, SCA, and Secret scans across PostgreSQL, MongoDB, Neo4j, and Redis.
+ * Orchestrates white-box SAST, SCA, and Secret scans across PostgreSQL, MongoDB, Neo4j, and Redis.
  */
 @Service
 public class SecurityScanService {
@@ -166,7 +166,7 @@ public class SecurityScanService {
     }
 
     /**
-     * Validates target scope & endpoints, dispatches Phase 6 black-box DAST/API scans, and persists results.
+     * Validates target scope & endpoints, dispatches black-box DAST/API scans, and persists results.
      */
     public SecurityScanResultResponse executeDastScan(
             String assessmentKey,
@@ -429,7 +429,7 @@ public class SecurityScanService {
             }
 
             boolean allRunsFailed = !executedScanners.isEmpty() && failedScanners.size() == executedScanners.size();
-            String phaseStatus = allRunsFailed ? "FAILED" : "COMPLETED";
+            String scanOutcome = allRunsFailed ? "FAILED" : "COMPLETED";
             if (!fallbackScanners.isEmpty()) {
                 summary.put("fallbackScanners", fallbackScanners);
             }
@@ -443,7 +443,7 @@ public class SecurityScanService {
                 summary.put("dastScannersExecuted", executedScanners);
                 summary.put("dastFindings", dastCount);
                 summary.put("apiSecurityFindings", apiSecCount);
-                summary.put("dastStatus", phaseStatus);
+                summary.put("dastStatus", scanOutcome);
                 summary.put("dastExecutedAt", scanCompletedAt.toString());
             } else {
                 summary.put("scannersExecuted", executedScanners);
@@ -451,12 +451,12 @@ public class SecurityScanService {
                 summary.put("scaFindings", scaCount);
                 summary.put("secretsFindings", secretsCount);
                 summary.put("totalDependencies", effectiveDeps);
-                summary.put("securityStatus", phaseStatus);
+                summary.put("securityStatus", scanOutcome);
                 summary.put("securityExecutedAt", scanCompletedAt.toString());
             }
 
             assessment.setSummaryJson(summary);
-            assessment.setStatus(phaseStatus);
+            assessment.setStatus(scanOutcome);
             assessment.setCompletedAt(scanCompletedAt);
             AssessmentEntity savedAssessment = assessmentRepository.saveAndFlush(assessment);
 

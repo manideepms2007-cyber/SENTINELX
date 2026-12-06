@@ -21,7 +21,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * Backend Spring adapter that delegates scoped Phase 4 probe execution to qa-engine.
+ * Backend Spring adapter that delegates scoped QA probe execution to qa-engine.
  */
 @Component
 public class QaProbeExecutor {
@@ -41,7 +41,7 @@ public class QaProbeExecutor {
     }
 
     /**
-     * Executes all applicable Phase 4 checks against an already scope-authorized target via qa-engine.
+     * Executes all applicable QA checks against an already scope-authorized target via qa-engine.
      */
     public ProbeBatchOutcome executeProbes(
             String assessmentKey,
@@ -67,7 +67,7 @@ public class QaProbeExecutor {
     }
 
     /**
-     * Executes all applicable Phase 4+ checks against an already scope-authorized target via qa-engine.
+     * Executes extended multi-step QA checks against an already scope-authorized target via qa-engine.
      */
     public ProbeBatchOutcome executeProbes(
             String assessmentKey,
@@ -118,7 +118,7 @@ public class QaProbeExecutor {
                 p95BudgetMs,
                 mode,
                 captureScreenshot,
-                parentAssessmentKey).withPhase7Options(captureTrace, executeMultiStepJourney, parentCheckStatuses);
+                parentAssessmentKey).withExecutionOptions(captureTrace, executeMultiStepJourney, parentCheckStatuses);
 
         QaSuiteReport report = coordinator.execute(runSpec);
         List<ExecutedCheck> checks = report.checks().stream()

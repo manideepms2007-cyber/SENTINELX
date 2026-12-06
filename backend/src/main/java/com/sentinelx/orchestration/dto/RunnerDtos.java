@@ -7,7 +7,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Request and response contracts for Phase 7 self-hosted runner agents.
+ * Request and response contracts for self-hosted runner agents.
  */
 public final class RunnerDtos {
 

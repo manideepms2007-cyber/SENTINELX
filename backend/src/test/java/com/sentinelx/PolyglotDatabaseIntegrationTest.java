@@ -85,15 +85,15 @@ class PolyglotDatabaseIntegrationTest {
             UserEntity newUser = new UserEntity();
             newUser.setUsername("tester_" + suffix.toLowerCase());
             newUser.setEmail("tester_" + suffix.toLowerCase() + "@sentinelx.local");
-            newUser.setPasswordHash("$2a$10$placeholderHashForPhase2CrudTestOnly");
-            newUser.setFullName("Phase2 DB Tester");
+            newUser.setPasswordHash("$2a$10$placeholderHashForCrudTestOnly");
+            newUser.setFullName("Polyglot DB Tester");
             newUser.setRole(adminRole);
             user = userRepository.saveAndFlush(newUser);
 
             ProjectEntity newProject = new ProjectEntity();
             newProject.setProjectKey(projectKey);
             newProject.setName("Juice Shop Integration " + suffix);
-            newProject.setDescription("Phase 2 automated CRUD validation project");
+            newProject.setDescription("Automated polyglot CRUD validation project");
             newProject.setOwner(user);
             project = projectRepository.saveAndFlush(newProject);
 
@@ -188,7 +188,7 @@ class PolyglotDatabaseIntegrationTest {
             bug.setVulnerability(vuln);
             bug.setBugKey("BUG-" + suffix);
             bug.setTitle("Login error banner missing");
-            bug.setDescription("Detected during Phase 2 integration check");
+            bug.setDescription("Detected during polyglot integration check");
             bug.setSeverity("MEDIUM");
             bug.setReportedBy(user);
             bug = bugReportRepository.saveAndFlush(bug);

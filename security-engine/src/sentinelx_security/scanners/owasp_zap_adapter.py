@@ -1,4 +1,4 @@
-"""Authorized OWASP ZAP daemon + built-in HTTP/TLS DAST adapter for Phase 6."""
+"""Authorized OWASP ZAP daemon + built-in HTTP/TLS DAST adapter."""
 
 from __future__ import annotations
 

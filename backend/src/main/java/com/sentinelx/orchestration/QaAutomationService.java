@@ -45,7 +45,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Executes scoped Phase 4 QA assessments, persists test executions and defects, and serves screenshots.
+ * Executes scoped automated QA assessments, persists test executions and defects, and serves screenshots.
  */
 @Service
 public class QaAutomationService {

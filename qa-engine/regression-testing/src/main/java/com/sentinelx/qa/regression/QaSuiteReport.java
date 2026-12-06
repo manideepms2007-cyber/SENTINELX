@@ -3,7 +3,7 @@ package com.sentinelx.qa.regression;
 import java.util.List;
 
 /**
- * Full Phase 4 execution report summarizing check results, telemetry metrics, and defects.
+ * Full QA execution report summarizing check results, telemetry metrics, and defects.
  */
 public record QaSuiteReport(
         String assessmentKey,

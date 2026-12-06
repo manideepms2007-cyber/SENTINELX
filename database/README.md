@@ -1,6 +1,6 @@
 # SentinelX Database Architecture Workspace
 
-This directory manages database schemas, migrations, indexes, and backup procedures across four polyglot engines (implemented in Phase 2):
+This directory manages database schemas, migrations, indexes, and backup procedures across four polyglot engines:
 - `postgres/`: Flyway SQL migrations for Users, Roles, Projects, Assets, Scans, Vulnerabilities, Test Cases, Executions, Bugs, Events, and Audit Logs.
 - `mongodb/`: Collection schemas and indexes for raw scanner evidence and assessment documents.
 - `neo4j/`: Cypher constraints and graph relationship models (Application -> Asset -> Vulnerability -> Dependency).

@@ -132,7 +132,7 @@ services:
       retries: 6
 
   # ----------------------------------------------------------------------------
-  # Profile: events (Apache Kafka Single-Node KRaft - Phase 10)
+  # Profile: events (Apache Kafka Single-Node KRaft)
   # ----------------------------------------------------------------------------
   kafka:
     image: apache/kafka:4.0.0

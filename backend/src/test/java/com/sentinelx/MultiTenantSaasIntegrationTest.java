@@ -36,12 +36,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 3.5 verification against PostgreSQL V4, Redis, and Neo4j covering
+ * End-to-end verification against PostgreSQL, Redis, and Neo4j covering
  * multi-tenant workspaces, cross-tenant isolation, self-service verification, API keys, and assessments.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase35MultiTenantIntegrationTest {
+class MultiTenantSaasIntegrationTest {
 
     @Autowired private WebApplicationContext webApplicationContext;
     @Autowired private ObjectMapper objectMapper;

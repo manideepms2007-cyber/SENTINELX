@@ -22,18 +22,18 @@ public class PlatformStatusController {
 
     private final String version;
     private final String architecture;
-    private final String currentPhase;
+    private final String platformMode;
     private final boolean strictAllowlist;
     private final ObjectProvider<SecurityEngineClient> securityEngineClientProvider;
 
     public PlatformStatusController(
             String version,
             String architecture,
-            String currentPhase,
+            String platformMode,
             boolean strictAllowlist) {
         this.version = version;
         this.architecture = architecture;
-        this.currentPhase = currentPhase;
+        this.platformMode = platformMode;
         this.strictAllowlist = strictAllowlist;
         this.securityEngineClientProvider = null;
     }
@@ -42,12 +42,12 @@ public class PlatformStatusController {
     public PlatformStatusController(
             @Value("${sentinelx.platform.version:0.1.0-SNAPSHOT}") String version,
             @Value("${sentinelx.platform.architecture:modular-monolith}") String architecture,
-            @Value("${sentinelx.platform.current-phase:PHASE_7_ISOLATION_QA_AGENTS}") String currentPhase,
+            @Value("${sentinelx.platform.mode:ENTERPRISE_MULTI_TENANT}") String platformMode,
             @Value("${sentinelx.security.strict-allowlist:true}") boolean strictAllowlist,
             ObjectProvider<SecurityEngineClient> securityEngineClientProvider) {
         this.version = version;
         this.architecture = architecture;
-        this.currentPhase = currentPhase;
+        this.platformMode = platformMode;
         this.strictAllowlist = strictAllowlist;
         this.securityEngineClientProvider = securityEngineClientProvider;
     }
@@ -58,7 +58,7 @@ public class PlatformStatusController {
                 "platform", "SENTINELX",
                 "version", version,
                 "architecture", architecture,
-                "currentPhase", currentPhase,
+                "platformMode", platformMode,
                 "strictAllowlistEnabled", strictAllowlist,
                 "javaVersion", System.getProperty("java.version")));
     }
@@ -67,28 +67,29 @@ public class PlatformStatusController {
     public ApiResponse<List<ModuleDescriptor>> getRegisteredModules() {
         return ApiResponse.ok(List.of(
                 new ModuleDescriptor(
-                        "control-plane", "Spring Boot Control Plane", "Backend", "Java 21", "ACTIVE", 1),
+                        "control-plane", "Spring Boot Control Plane", "Backend", "Java 21", "ACTIVE", "GA"),
                 new ModuleDescriptor(
                         "qa-engine",
                         "QA Automation Framework",
                         "Quality",
                         "Java 21 / Playwright Tracing, Selenium WebDriver & OpenAPI Contract",
                         "ACTIVE",
-                        7),
+                        "GA"),
                 new ModuleDescriptor(
                         "security-engine", "Vulnerability, SAST/SCA & DAST Engine",
                         "Cybersecurity",
                         "Python 3.12 / FastAPI (Container Sandbox, Target Auto-Discovery, OWASP ZAP, Semgrep, Trivy, Gitleaks)",
-                        "ACTIVE", 7),
+                        "ACTIVE", "GA"),
                 new ModuleDescriptor(
                         "ai-engine",
                         "AI Threat Intelligence, Copilot, Auto-Fix & Optimizer Engine",
                         "AI/ML",
                         "Python 3.12 (Threat Correlation, Chatbot, AST Code Fix, Complexity Optimizer)",
                         "ACTIVE",
-                        8),
+                        "GA"),
                 new ModuleDescriptor(
-                        "forensics-engine", "Digital Forensics & Custody", "Forensics", "Python 3.12", "INITIALIZED", 9)));
+                        "forensics-engine", "Digital Forensics & Custody", "Forensics", "Python 3.12",
+                        "INITIALIZED", "PREVIEW")));
     }
 
     @GetMapping("/roles")

@@ -1,4 +1,4 @@
-"""Phase 7 tests for hardened container isolation policies and target auto-discovery."""
+"""Tests for hardened container isolation policies and target auto-discovery."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def test_sandbox_policy_endpoint_and_engine_activation() -> None:
     assert engines_res.status_code == 200
     engines = {item["id"]: item for item in engines_res.json()["engines"]}
     assert engines["network-security"]["status"] == "ACTIVE"
-    assert engines["network-security"]["target_phase"] == 7
+    assert engines["network-security"]["support_tier"] == "GA"
 
 
 def test_discover_target_live_html_openapi_and_auth_form() -> None:

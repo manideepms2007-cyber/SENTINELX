@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Exposes Phase 4 QA execution, result inspection, screenshot artifacts, and defect triage endpoints.
+ * Exposes automated QA execution, result inspection, screenshot artifacts, and defect triage endpoints.
  */
 @RestController
 @RequestMapping("/api/v1")

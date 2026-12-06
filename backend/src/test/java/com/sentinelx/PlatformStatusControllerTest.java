@@ -39,12 +39,13 @@ class PlatformStatusControllerTest {
     @Test
     void systemStatusReturnsActiveControlPlaneMetadataAndCorrelationId() throws Exception {
         mockMvc.perform(get("/api/v1/system/status")
-                        .header(CorrelationIdFilter.HEADER_NAME, "phase3-smoke-check"))
+                        .header(CorrelationIdFilter.HEADER_NAME, "corr-smoke-check"))
                 .andExpect(status().isOk())
-                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "phase3-smoke-check"))
+                .andExpect(header().string(CorrelationIdFilter.HEADER_NAME, "corr-smoke-check"))
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.correlationId").value("phase3-smoke-check"))
+                .andExpect(jsonPath("$.correlationId").value("corr-smoke-check"))
                 .andExpect(jsonPath("$.data.platform").value("SENTINELX"))
+                .andExpect(jsonPath("$.data.platformMode").value("ENTERPRISE_MULTI_TENANT"))
                 .andExpect(jsonPath("$.data.strictAllowlistEnabled").value(true));
     }
 
@@ -54,8 +55,8 @@ class PlatformStatusControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data", hasSize(5)))
-                .andExpect(jsonPath("$.data[1].targetPhase").value(7))
-                .andExpect(jsonPath("$.data[2].targetPhase").value(7))
+                .andExpect(jsonPath("$.data[1].supportTier").value("GA"))
+                .andExpect(jsonPath("$.data[2].supportTier").value("GA"))
                 .andExpect(jsonPath("$.data[2].status").value("ACTIVE"))
                 .andExpect(jsonPath("$.data[3].id").value("ai-engine"))
                 .andExpect(jsonPath("$.data[3].status").value("ACTIVE"));

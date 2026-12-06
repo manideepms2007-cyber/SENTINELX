@@ -42,11 +42,11 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * Verifies Phase 8 AI Threat Intelligence, Chatbot, Error-Line Code Fix, and Optimizer APIs + tenant isolation.
+ * Verifies AI Threat Intelligence, Chatbot, Error-Line Code Fix, and Optimizer APIs + tenant isolation.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase8AiCopilotIntegrationTest {
+class AiCopilotIntegrationTest {
 
     private static HttpServer mockWorkerServer;
 
@@ -186,7 +186,7 @@ class Phase8AiCopilotIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
         String owner = "aiowner_" + suffix;
         String attacker = "aiattacker_" + suffix;
-        String password = "S3ntinelX!AiPhase8";
+        String password = "S3ntinelX!AiLab";
         String projectKey = "AI8_" + suffix.toUpperCase();
         List<String> createdUsers = new ArrayList<>();
 
@@ -226,7 +226,7 @@ class Phase8AiCopilotIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "Phase 8 AI Copilot Lab",
+                                    "name", "AI Copilot Security Lab",
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated());
 

@@ -1,5 +1,5 @@
 ## Summary
-Describe the changes introduced by this pull request and reference the relevant `ROADMAP.md` phase or issue.
+Describe the changes introduced by this pull request and reference the relevant issue or module.
 
 ## Verification Checklist
 - [ ] No `.env`, credentials, private keys, or database dump artifacts committed

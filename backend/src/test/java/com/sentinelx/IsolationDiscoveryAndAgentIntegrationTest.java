@@ -50,12 +50,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 7 verification covering Flyway V8 runner_agents & trace_path,
+ * End-to-end verification covering runner_agents, trace_path,
  * AGENT_TOKEN ownership proofs, target auto-discovery proxying, and Playwright trace delivery.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase7IsolationDiscoveryAndAgentIntegrationTest {
+class IsolationDiscoveryAndAgentIntegrationTest {
 
     private static HttpServer mockWorkerServer;
 
@@ -103,7 +103,7 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
                   "target_url": "http://127.0.0.1:8080",
                   "reachable": true,
                   "http_status": 200,
-                  "page_title": "Phase 7 Lab App",
+                  "page_title": "SentinelX Lab App",
                   "detected_stack": ["Express.js (Node.js)", "OpenAPI / Swagger REST API"],
                   "discovered_routes": ["http://127.0.0.1:8080/dashboard"],
                   "api_endpoints": ["http://127.0.0.1:8080/api/items"],
@@ -147,7 +147,7 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
         String ownerUser = "p7owner_" + suffix;
         String otherUser = "p7other_" + suffix;
-        String password = "S3ntinelX!Phase7";
+        String password = "S3ntinelX!Isolation";
         String projectKey = "P7_" + suffix.toUpperCase();
         String agentKey = "runner-" + suffix;
         List<String> createdUsers = new ArrayList<>();
@@ -159,9 +159,9 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
             exchange.getRequestBody().readAllBytes();
             String html = """
                     <!DOCTYPE html><html lang="en">
-                    <head><title>Phase 7 Target Portal</title>
+                    <head><title>Target Portal</title>
                     <meta name="viewport" content="width=device-width, initial-scale=1"/></head>
-                    <body><h1>Phase 7 Portal</h1><a href="/app">Home</a></body></html>
+                    <body><h1>Target Portal</h1><a href="/app">Home</a></body></html>
                     """;
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
@@ -192,7 +192,7 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", ownerUser,
                                     "email", ownerUser + "@sentinelx.local",
-                                    "fullName", "Phase7 Owner",
+                                    "fullName", "Workspace Owner",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -205,7 +205,7 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", otherUser,
                                     "email", otherUser + "@sentinelx.local",
-                                    "fullName", "Phase7 Other",
+                                    "fullName", "External User",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -216,7 +216,7 @@ class Phase7IsolationDiscoveryAndAgentIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "Phase 7 Project",
+                                    "name", "Runner Discovery Project",
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated())
                     .andReturn();

@@ -42,7 +42,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 
-class Phase55SecurityHardeningUnitTest {
+class SecurityHardeningUnitTest {
 
     @Test
     void productionValidatorRejectsDefaultSecretsInProductionAndAllowsDevelopment() {

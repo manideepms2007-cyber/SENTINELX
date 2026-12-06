@@ -103,8 +103,8 @@ export function ReportsIntegrationsView({
               Report Center &amp; Evidence Export
             </h1>
             <p className="text-xs text-[#8B98A5]">
-              Export live JSON and CSV workspace snapshots today. Signed PDF/SARIF forensic packages
-              join in Phase 9.
+              Export live JSON and CSV workspace snapshots today alongside SHA-256 integrity
+              verification metadata.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -164,7 +164,7 @@ export function ReportsIntegrationsView({
             </div>
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
               <p className="text-[10px] uppercase text-[#6E7B88]">PDF / Chain-of-Custody</p>
-              <p className="mt-1 font-mono text-xs text-cyan-300">Phase 9 SHA-256 Vault</p>
+              <p className="mt-1 font-mono text-xs text-cyan-300">SHA-256 Custody Vault</p>
             </div>
           </div>
           <CodeViewer
@@ -242,7 +242,7 @@ jobs:
               <p className="mt-2 text-[11px] text-[#8B98A5]">{item.description}</p>
             </div>
             <p className="mt-3 border-t border-[#1F2833] pt-2 font-mono text-[10px] text-cyan-300">
-              {item.phase}
+              {item.tier}
             </p>
           </Panel>
         ))}
@@ -251,7 +251,7 @@ jobs:
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel
           title="GitHub Actions Integration Snippet"
-          subtitle="Uses Phase 3.5 X-API-Key endpoint POST /api/v1/projects/{key}/assessments"
+          subtitle="Uses X-API-Key endpoint POST /api/v1/projects/{key}/assessments"
           actions={<FileBarChart2 className="h-4 w-4 text-[#A3E635]" />}
         >
           <CodeViewer title=".github/workflows/sentinelx.yml" code={ghSnippet} />
@@ -259,7 +259,7 @@ jobs:
 
         <Panel
           title="CI/CD Security Gate & Assessment Scheduler Profile"
-          subtitle="Recurring scheduler & pipeline webhooks activate in Phase 11 (only approved targets permitted)"
+          subtitle="Configure local CI gate thresholds and schedule profiles (approved targets only)"
           actions={<CalendarClock className="h-4 w-4 text-cyan-400" />}
         >
           <div className="space-y-3 text-xs">
@@ -290,7 +290,7 @@ jobs:
               disabled={authorizedCount === 0}
               onClick={() =>
                 setScheduleStatus(
-                  `Draft profile staged locally (${scheduleCadence}, critical threshold=${maxCriticalAllowed}). Automated cron execution arrives in Phase 11.`,
+                  `Draft profile staged locally (${scheduleCadence}, critical threshold=${maxCriticalAllowed}).`,
                 )
               }
               className="inline-flex items-center gap-1.5 rounded border border-[#A3E635]/40 bg-[#A3E635]/10 px-3 py-1.5 text-xs font-medium text-[#A3E635] disabled:opacity-40"

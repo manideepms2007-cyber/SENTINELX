@@ -13,4 +13,4 @@ Which SentinelX module (`backend/`, `security-engine/`, `ai-engine/`, `qa-engine
 ## Acceptance Criteria
 - [ ] Unit / integration tests included
 - [ ] Scope guard (`AllowlistGuard` / `TargetScopeService`) preserved
-- [ ] Documentation updated (`PROJECT_STATUS.md` / `documentation/`)
+- [ ] Documentation updated (`README.md` / `documentation/`)

@@ -213,8 +213,8 @@ export function FindingsView({
             Defects &amp; Findings Workbench
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Review persisted Phase 4 QA defects (<code>bug_reports</code>), Phase 5 SAST/SCA/Secrets,
-            and Phase 6 Black-Box DAST &amp; API findings (<code>vulnerabilities</code>).
+            Review persisted QA defects (<code>bug_reports</code>), SAST/SCA/Secrets,
+            and Black-Box DAST &amp; API findings (<code>vulnerabilities</code>).
           </p>
         </div>
 
@@ -279,7 +279,7 @@ export function FindingsView({
           {bugs.length === 0 ? (
             <EmptyState
               title="0 persisted QA defects in project"
-              description="Execute a Phase 4 QA assessment in Assessment Center or Live Monitor, or switch to Security Vulnerabilities above."
+              description="Execute a QA assessment in Assessment Center or Live Monitor, or switch to Security Vulnerabilities above."
             />
           ) : (
             <div className="grid gap-4 lg:grid-cols-12">
@@ -448,7 +448,7 @@ export function FindingsView({
           {vulnerabilities.length === 0 ? (
             <EmptyState
               title="0 persisted security vulnerabilities in project"
-              description="Run a Phase 5 White-box SAST/SCA or Phase 6 Black-box DAST & API Security assessment to inspect persisted vulnerabilities."
+              description="Run a White-box SAST/SCA or Black-box DAST & API Security assessment to inspect persisted vulnerabilities."
             />
           ) : (
             <div className="grid gap-4 lg:grid-cols-12">

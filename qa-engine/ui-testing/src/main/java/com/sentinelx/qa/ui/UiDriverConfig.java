@@ -3,7 +3,7 @@ package com.sentinelx.qa.ui;
 import java.time.Duration;
 
 /**
- * Immutable runtime configuration for SentinelX UI automation drivers (expanded in Phase 4).
+ * Immutable runtime configuration for SentinelX UI automation drivers.
  */
 public record UiDriverConfig(
         String browser,

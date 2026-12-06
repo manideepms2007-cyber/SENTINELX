@@ -1,4 +1,4 @@
-"""Shared Phase 5 scanner data models, repository traversal, and sanitization helpers."""
+"""Shared scanner data models, repository traversal, and sanitization helpers."""
 
 from __future__ import annotations
 

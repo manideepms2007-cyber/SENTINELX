@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Exposes Phase 5 White-box SAST, SCA, and Secret scanning endpoints, raw evidence, and vulnerability triage.
+ * Exposes White-box SAST, SCA, and Secret scanning endpoints, raw evidence, and vulnerability triage.
  */
 @RestController
 @RequestMapping("/api/v1")

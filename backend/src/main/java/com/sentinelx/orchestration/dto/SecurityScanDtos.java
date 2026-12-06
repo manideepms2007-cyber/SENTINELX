@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Request and response DTOs for Phase 5 White-box SAST, SCA, and Secret scanning.
+ * Request and response DTOs for White-box SAST, SCA, and Secret scanning.
  */
 public final class SecurityScanDtos {
 

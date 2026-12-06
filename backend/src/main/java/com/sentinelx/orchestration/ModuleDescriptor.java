@@ -9,6 +9,6 @@ public record ModuleDescriptor(
         String domain,
         String runtime,
         String status,
-        int targetPhase) {
+        String supportTier) {
 }
 

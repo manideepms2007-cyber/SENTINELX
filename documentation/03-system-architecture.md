@@ -14,10 +14,10 @@ SentinelX starts as a **Multi-Tenant Modular Monolith** in Java 21 (`backend/`) 
 3. **Java QA Automation Engine (`qa-engine/`):**
    - Multi-module Playwright / Selenium / REST Assured engine producing test execution records, failure screenshots, performance timings, and accessibility audits mapped back to `assessments` and `bug_reports`.
 4. **Polyglot Data Layer (`docker-compose.yml` profiles):**
-   - **PostgreSQL 17 (`core`):** Transactional system of record (Flyway `V1`–`V4` schemas: users, roles, organizations, organization members, API keys, projects, assets, assessments, scans, vulnerabilities, test executions, bug reports, audit logs).
+   - **PostgreSQL 17 (`core`):** Transactional system of record (Flyway migrations managing users, roles, organizations, organization members, API keys, projects, assets, runner agents, assessments, scans, vulnerabilities, test executions, bug reports, and audit logs).
    - **Redis 7 (`core`):** Allowlist cache, JWT revocation blacklist, active assessment/scan/job hashes.
    - **MongoDB 7 (`docs`):** Raw scanner payloads and evidence metadata.
    - **Neo4j 5 (`graph`):** Application-asset-dependency-vulnerability knowledge graph.
-   - **Apache Kafka KRaft (`events`):** Real-time event bus and CI/CD webhook dispatch (Phase 10–11).
+   - **Apache Kafka KRaft (`events`):** Optional asynchronous event streaming profile.
 
 See [ADR-001](adr/ADR-001-modular-monolith-and-tech-stack.md), [ADR-002](adr/ADR-002-code-quality-and-static-analysis.md), and [ADR-003](adr/ADR-003-multi-tenant-developer-platform.md) for architectural decision records.

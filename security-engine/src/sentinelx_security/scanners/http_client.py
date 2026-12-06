@@ -1,4 +1,4 @@
-"""Scoped HTTP/1.1 & TLS probe helpers shared across Phase 6 DAST and API security adapters."""
+"""Scoped HTTP/1.1 & TLS probe helpers shared across DAST and API security adapters."""
 
 from __future__ import annotations
 

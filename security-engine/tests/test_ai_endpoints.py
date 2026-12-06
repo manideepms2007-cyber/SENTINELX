@@ -1,4 +1,4 @@
-"""FastAPI endpoint tests for Phase 8 AI Threat, Chatbot, Code Fix & Optimizer APIs."""
+"""FastAPI endpoint tests for AI Threat, Chatbot, Code Fix & Optimizer APIs."""
 
 from __future__ import annotations
 

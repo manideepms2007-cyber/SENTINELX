@@ -41,12 +41,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 3 verification covering JWT auth, refresh rotation, Redis logout revocation,
+ * End-to-end verification covering JWT auth, refresh rotation, Redis logout revocation,
  * account lockouts, RBAC boundaries, target allowlisting, and persistent security audit logs.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase3SecurityIntegrationTest {
+class AuthSecurityIntegrationTest {
 
     @Autowired private WebApplicationContext webApplicationContext;
     @Autowired private ObjectMapper objectMapper;
@@ -87,7 +87,7 @@ class Phase3SecurityIntegrationTest {
             adminEntity.setUsername(adminUser);
             adminEntity.setEmail(adminUser + "@sentinelx.local");
             adminEntity.setPasswordHash(passwordEncoder.encode(password));
-            adminEntity.setFullName("Phase3 Admin");
+            adminEntity.setFullName("Security Admin");
             adminEntity.setRole(roleRepository.findByName("ADMINISTRATOR").orElseThrow());
             adminEntity.setEnabled(true);
             userRepository.saveAndFlush(adminEntity);
@@ -100,7 +100,7 @@ class Phase3SecurityIntegrationTest {
                                     "username", viewerUser,
                                     "email", viewerUser + "@sentinelx.local",
                                     "password", password,
-                                    "fullName", "Phase3 Viewer"))))
+                                    "fullName", "Standard Viewer"))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.user.role").value("VIEWER"))
                     .andReturn();
@@ -145,7 +145,7 @@ class Phase3SecurityIntegrationTest {
                                     "username", analystUser,
                                     "email", analystUser + "@sentinelx.local",
                                     "password", password,
-                                    "fullName", "Phase3 Analyst",
+                                    "fullName", "Security Analyst",
                                     "role", "SECURITY_ANALYST"))))
                     .andExpect(status().isCreated())
                     .andExpect(jsonPath("$.data.role").value("SECURITY_ANALYST"));

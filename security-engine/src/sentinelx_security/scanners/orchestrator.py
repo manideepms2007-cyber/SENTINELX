@@ -1,4 +1,4 @@
-"""Coordinates Phase 5 White-box and Phase 6 Black-box DAST/API security scanners."""
+"""Coordinates White-box and Black-box DAST/API security scanners."""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ def select_blackbox_scanners(
     categories: Iterable[str] | None,
     requested_scanners: Iterable[str] | None = None,
 ) -> list[str]:
-    """Selects applicable Phase 6 DAST/API scanners from filters or categories."""
+    """Selects applicable DAST/API scanners from filters or categories."""
     filtered = _filter_requested(requested_scanners, SUPPORTED_BLACKBOX_SCANNERS)
     if filtered is not None:
         return filtered
@@ -168,7 +168,7 @@ def run_blackbox_scanners(
     auth_headers: dict[str, str] | None = None,
     secondary_auth_headers: dict[str, str] | None = None,
 ) -> list[ScannerExecutionResult]:
-    """Executes selected Phase 6 DAST & API security scanners under AllowlistGuard."""
+    """Executes selected DAST & API security scanners under AllowlistGuard."""
     guard.assert_authorized(target_url)
     normalized_profile = normalize_scan_profile(profile)
     policy = BLACKBOX_PROFILE_POLICIES[normalized_profile]

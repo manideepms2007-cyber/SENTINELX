@@ -204,7 +204,7 @@ export function MonitorView({
             Live Assessment Monitor
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Inspect Phase 4 QA checks, screenshots, Phase 5 SAST/SCA, Phase 6 DAST/API scans,
+            Inspect QA checks, screenshots, SAST/SCA, DAST/API scans,
             MongoDB evidence, and audit telemetry.
           </p>
         </div>
@@ -255,7 +255,7 @@ export function MonitorView({
       {!activeRun ? (
         <EmptyState
           title="No assessment run selected"
-          description="Queue an assessment in Assessment Center to inspect its Phase 4 QA execution telemetry."
+          description="Queue an assessment in Assessment Center to inspect its live QA execution telemetry."
         />
       ) : (
         <>
@@ -310,7 +310,7 @@ export function MonitorView({
                       : '—'}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
-                    Phase 5 white-box telemetry
+                    White-box scan telemetry
                   </p>
                 </div>
               </>
@@ -337,7 +337,7 @@ export function MonitorView({
                       : '—'}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
-                    {activeQaResult ? `Total ${activeQaResult.totalDurationMs}ms` : 'Phase 4 telemetry'}
+                    {activeQaResult ? `Total ${activeQaResult.totalDurationMs}ms` : 'QA probe telemetry'}
                   </p>
                 </div>
               </>
@@ -350,7 +350,7 @@ export function MonitorView({
                 role="alert"
                 className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
               >
-                Phase 4 QA Execution Error: {activeRun.summary.qaError}
+                QA Execution Error: {activeRun.summary.qaError}
               </div>
             )}
 
@@ -360,7 +360,7 @@ export function MonitorView({
                 role="alert"
                 className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
               >
-                Phase 5 Security Worker Error: {activeRun.summary.securityError}
+                Security Worker Error: {activeRun.summary.securityError}
               </div>
             )}
 
@@ -370,7 +370,7 @@ export function MonitorView({
                 role="alert"
                 className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
               >
-                Phase 6 DAST/API Worker Error: {activeRun.summary.dastError}
+                DAST/API Worker Error: {activeRun.summary.dastError}
               </div>
             )}
 

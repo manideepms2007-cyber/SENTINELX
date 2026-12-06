@@ -1,4 +1,4 @@
-"""Phase 7 Zero-Config Live Target & Repository Auto-Discovery + Stack Detection."""
+"""Zero-Config Live Target & Repository Auto-Discovery + Stack Detection."""
 
 from __future__ import annotations
 

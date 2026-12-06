@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
-public class Phase4QaCoordinatorTest {
+public class QaCoordinatorTest {
 
     @Test
     public void coordinatesFullQaRunAndCreatesDefectsForAccessibilityGaps() throws IOException {
@@ -51,7 +51,7 @@ public class Phase4QaCoordinatorTest {
         try {
             String targetUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/app";
             RegressionSuiteContext context = new RegressionSuiteContext(
-                    "phase4-test-suite",
+                    "qa-test-suite",
                     new UiDriverConfig("chrome", true, targetUrl, Duration.ofSeconds(5)),
                     new TargetScopeGuard(Set.of("127.0.0.1")));
             QaAssessmentCoordinator coordinator = new QaAssessmentCoordinator(context);

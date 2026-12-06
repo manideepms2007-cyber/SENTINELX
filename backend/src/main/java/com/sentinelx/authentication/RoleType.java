@@ -1,7 +1,7 @@
 package com.sentinelx.authentication;
 
 /**
- * Canonical SentinelX RBAC roles enforced across Control Plane endpoints (wired in Phase 3).
+ * Canonical SentinelX RBAC roles enforced across Control Plane endpoints.
  */
 public enum RoleType {
     ADMINISTRATOR("Full platform governance, allowlist approval, and user management"),

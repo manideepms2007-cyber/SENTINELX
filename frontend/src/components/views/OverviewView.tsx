@@ -99,13 +99,13 @@ export function OverviewView({
             Security &amp; Quality Overview
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Real-time control plane, Phase 4 QA, Phase 5 SAST/SCA, and Phase 6 DAST/API telemetry for{' '}
+            Real-time control plane, QA automation, SAST/SCA, and DAST/API telemetry for{' '}
             <code className="text-[#A3E635]">{selectedProject || 'workspace'}</code>.{' '}
             {scans.length > 0 && `${scans.length} security scan(s) recorded.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="PHASE 7 ISOLATION & AGENTS ACTIVE" tone="lime" />
+          <StatusBadge label="SANDBOX ISOLATION & AGENTS ACTIVE" tone="lime" />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>

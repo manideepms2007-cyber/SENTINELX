@@ -1030,7 +1030,7 @@ export function TargetsView({
 
         <Panel
           title="Hardened Container Isolation Policy"
-          subtitle="Phase 7 non-root sandbox posture for scanner execution"
+          subtitle="Hardened non-root sandbox posture for scanner execution"
         >
           <div className="space-y-2.5 text-xs text-[#9FB0C0]">
             <div className="flex flex-wrap gap-1.5">
@@ -1050,7 +1050,7 @@ export function TargetsView({
                 <Terminal className="h-3.5 w-3.5" /> Ephemeral Worker Invocation
               </p>
               <code>
-                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 128 --network none sentinelx/security-worker:phase7
+                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 128 --network none sentinelx/security-worker:latest
               </code>
             </div>
           </div>

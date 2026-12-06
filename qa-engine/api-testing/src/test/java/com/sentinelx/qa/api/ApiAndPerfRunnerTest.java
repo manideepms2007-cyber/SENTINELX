@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 
-class Phase4ApiAndPerfRunnerTest {
+class ApiAndPerfRunnerTest {
 
     @Test
     void probesAuthorizedEndpointsAndRejectsOutOfScopeHosts() throws IOException {

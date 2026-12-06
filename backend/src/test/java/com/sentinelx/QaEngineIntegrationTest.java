@@ -46,13 +46,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 4 verification against live PostgreSQL, Redis, and Neo4j covering
+ * End-to-end verification against live PostgreSQL, Redis, and Neo4j covering
  * QA automation execution, test_cases/test_executions/bug_reports persistence, screenshot streaming,
  * defect triage, and strict cross-tenant isolation.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase4QaEngineIntegrationTest {
+class QaEngineIntegrationTest {
 
     @Autowired private WebApplicationContext webApplicationContext;
     @Autowired private ObjectMapper objectMapper;
@@ -79,7 +79,7 @@ class Phase4QaEngineIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
         String ownerUser = "qaowner_" + suffix;
         String otherUser = "qaother_" + suffix;
-        String password = "S3ntinelX!QaPhase4";
+        String password = "S3ntinelX!QaRun";
         String projectKey = "QA4_" + suffix.toUpperCase();
         List<String> createdUsers = new ArrayList<>();
         List<String> createdAssessments = new ArrayList<>();
@@ -136,7 +136,7 @@ class Phase4QaEngineIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "SentinelX QA Phase 4",
+                                    "name", "SentinelX QA Workbench",
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated());
 
@@ -190,7 +190,7 @@ class Phase4QaEngineIntegrationTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.errorCode").value("ACCESS_DENIED"));
 
-            // Owner executes Phase 4 QA Engine -> COMPLETED + persisted executions, PNG screenshot, and defects
+            // Owner executes QA Engine -> COMPLETED + persisted executions, PNG screenshot, and defects
             MvcResult execRes = mockMvc.perform(post("/api/v1/assessments/" + assessmentKey + "/execute-qa")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                             .contentType(MediaType.APPLICATION_JSON)

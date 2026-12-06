@@ -1,10 +1,10 @@
 # ADR-003: Multi-Tenant Developer Testing SaaS Architecture
 
-- **Status:** Accepted (Phase 3.5)
+- **Status:** Accepted
 - **Date:** 2026-11-28
 
 ## Context
-SentinelX originally targeted single-operator security testing against lab applications (Phases 0–3). To fulfill the platform's full vision, developers and engineering teams must be able to sign up independently, manage isolated organizations/workspaces, onboard their own web apps, APIs, GitHub repositories, and self-hosted agents, verify target ownership, mint scoped CI/CD API keys, and launch unified QA + cybersecurity assessments across 10 testing categories.
+SentinelX evolved to support independent developer and engineering team onboarding with isolated organizations/workspaces, self-service web apps, APIs, GitHub repositories, and self-hosted agents, target ownership verification, scoped CI/CD API keys, and unified QA + cybersecurity assessments across 10 testing categories.
 
 ## Decision
 1. **Personal & Team Workspaces (`organizations`, `organization_members`):**
@@ -19,5 +19,5 @@ SentinelX originally targeted single-operator security testing against lab appli
    - Single `AssessmentEntity` model coordinates `BLACK_BOX`, `WHITE_BOX`, `FULL`, and `RETEST` runs (`parent_assessment_id`), bridging `qa-engine` executions and `security-engine` scans across all 10 categories.
 
 ## Consequences
-- **Positive:** Clean multi-tenant SaaS boundary established **before** implementing QA (`Phase 4`) and Security (`Phases 5–7`) execution engines, ensuring every test execution, scan, vulnerability, bug report, and retest naturally inherits tenant isolation.
-- **Backward Compatibility:** `projects.organization_id` and `scans`/`test_executions.assessment_id` remain nullable at the schema level so legacy Phase 2/3 integration tests continue functioning unchanged while API-created projects bind strictly to organizations.
+- **Positive:** Clean multi-tenant SaaS boundary established underneath the QA and Security execution engines, ensuring every test execution, scan, vulnerability, bug report, and retest naturally inherits tenant isolation.
+- **Backward Compatibility:** `projects.organization_id` and `scans`/`test_executions.assessment_id` remain nullable at the schema level so legacy fixture tests continue functioning cleanly while API-created projects bind strictly to organizations.

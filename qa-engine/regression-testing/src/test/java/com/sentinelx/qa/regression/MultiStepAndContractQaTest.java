@@ -34,7 +34,7 @@ import org.openqa.selenium.WebElement;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
-public class Phase7MultiStepAndContractTest {
+public class MultiStepAndContractQaTest {
 
     @Test
     public void restAssuredMutatingMethodsAndContractSchemaValidationWork() throws IOException {
@@ -89,7 +89,7 @@ public class Phase7MultiStepAndContractTest {
                     baseUrl + "/api/items",
                     "POST",
                     "{\"name\":\"Widget\"}",
-                    Map.of("X-Test-Header", "phase7"),
+                    Map.of("X-Test-Header", "contract-check"),
                     postSchema);
             assertTrue(postOk.passed(), "Expected POST contract pass: " + postOk.failureReason());
             assertEquals(postOk.statusCode(), 201);
@@ -145,7 +145,7 @@ public class Phase7MultiStepAndContractTest {
                         recordedActions.add("submit");
                         yield null;
                     }
-                    case "getText" -> "Welcome Phase 7";
+                    case "getText" -> "Welcome Portal";
                     default -> null;
                 });
 
@@ -170,10 +170,10 @@ public class Phase7MultiStepAndContractTest {
                     }
                     case "findElement" -> mockElement;
                     case "findElements" -> List.of(mockElement, mockElement);
-                    case "getTitle" -> "Selenium Phase 7 App";
-                    case "getPageSource" -> "<!DOCTYPE html><html lang='en'><head><title>Selenium Phase 7 App</title>"
+                    case "getTitle" -> "Selenium Portal App";
+                    case "getPageSource" -> "<!DOCTYPE html><html lang='en'><head><title>Selenium Portal App</title>"
                             + "<meta name='viewport' content='width=device-width,initial-scale=1'></head>"
-                            + "<body><h1>Welcome Phase 7</h1></body></html>";
+                            + "<body><h1>Welcome Portal</h1></body></html>";
                     case "getScreenshotAs" -> new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47};
                     case "quit" -> {
                         recordedActions.add("quit");
@@ -194,7 +194,7 @@ public class Phase7MultiStepAndContractTest {
             UiProbeResult ok = runner.probeJourney("http://127.0.0.1:8080/login", List.of(
                     new UiJourneyStep("FILL", "#username", "alice", null),
                     new UiJourneyStep("CLICK", "#submit", null, null),
-                    new UiJourneyStep("ASSERT_TEXT", "#banner", null, "Welcome Phase 7")));
+                    new UiJourneyStep("ASSERT_TEXT", "#banner", null, "Welcome Portal")));
             assertTrue(ok.passed(), "Expected Selenium step pass: " + ok.failureReason());
             assertEquals(ok.browserEngine(), "SELENIUM_CHROME");
             assertEquals(ok.interactiveElementCount(), 2);
@@ -228,7 +228,7 @@ public class Phase7MultiStepAndContractTest {
             exchange.getRequestBody().readAllBytes();
             String html = """
                     <!DOCTYPE html><html lang="en">
-                    <head><title>Phase 7 Multi-Step Target</title>
+                    <head><title>Multi-Step Target</title>
                     <meta name="viewport" content="width=device-width, initial-scale=1"/></head>
                     <body><h1>Portal Home</h1><a href="/app">Reload</a></body></html>
                     """;
@@ -257,7 +257,7 @@ public class Phase7MultiStepAndContractTest {
             UiDriverConfig cfg = new UiDriverConfig("chrome", true, targetUrl, Duration.ofSeconds(6), true)
                     .withTraceAndJourney(true, true);
             RegressionSuiteContext context = new RegressionSuiteContext(
-                    "phase7-suite",
+                    "multistep-suite",
                     cfg,
                     new TargetScopeGuard(Set.of("127.0.0.1")));
             QaAssessmentCoordinator coordinator = new QaAssessmentCoordinator(context);
@@ -270,7 +270,7 @@ public class Phase7MultiStepAndContractTest {
                     2_000L,
                     "FULL",
                     true,
-                    "ASM-P7-BASE").withPhase7Options(
+                    "ASM-BASE").withExecutionOptions(
                     true,
                     true,
                     Map.of("QA-UI-01", "FAILED", "QA-API-01", "PASSED"));

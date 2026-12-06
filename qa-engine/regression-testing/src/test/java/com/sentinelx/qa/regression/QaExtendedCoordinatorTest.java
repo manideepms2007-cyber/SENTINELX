@@ -18,7 +18,7 @@ import java.util.List;
 import java.util.concurrent.Executors;
 import org.testng.annotations.Test;
 
-public class Phase4QaExtendedCoordinatorTest {
+public class QaExtendedCoordinatorTest {
 
     @Test
     public void whiteBoxModeAndDependencyCategoryAreExplicitlySkipped() throws IOException {

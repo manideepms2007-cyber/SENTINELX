@@ -53,13 +53,13 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 /**
- * End-to-end Phase 5 verification covering White-box SAST/SCA/Gitleaks dispatch,
- * PostgreSQL V5 vulnerability persistence & deduplication, MongoDB evidence storage,
+ * End-to-end verification covering White-box SAST/SCA/Gitleaks dispatch,
+ * vulnerability persistence & deduplication, MongoDB evidence storage,
  * Neo4j dependency linking, triage status updates, and cross-tenant isolation.
  */
 @SpringBootTest
 @EnabledIfEnvironmentVariable(named = "SENTINELX_DB_INTEGRATION", matches = "true")
-class Phase5WhiteBoxScanIntegrationTest {
+class WhiteBoxScanIntegrationTest {
 
     private static HttpServer mockWorkerServer;
     private static final AtomicReference<String> LAST_CORR_ID = new AtomicReference<>();
@@ -245,7 +245,7 @@ class Phase5WhiteBoxScanIntegrationTest {
         String suffix = UUID.randomUUID().toString().substring(0, 8).toLowerCase();
         String ownerUser = "wbowner_" + suffix;
         String otherUser = "wbother_" + suffix;
-        String password = "S3ntinelX!Phase5";
+        String password = "S3ntinelX!WhiteBox";
         String projectKey = "WB5_" + suffix.toUpperCase();
         List<String> createdUsers = new ArrayList<>();
         List<String> createdAssessments = new ArrayList<>();
@@ -258,7 +258,7 @@ class Phase5WhiteBoxScanIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", ownerUser,
                                     "email", ownerUser + "@sentinelx.local",
-                                    "fullName", "Phase5 Owner",
+                                    "fullName", "WhiteBox Owner",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -270,7 +270,7 @@ class Phase5WhiteBoxScanIntegrationTest {
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "username", otherUser,
                                     "email", otherUser + "@sentinelx.local",
-                                    "fullName", "Phase5 Intruder",
+                                    "fullName", "WhiteBox Intruder",
                                     "password", password))))
                     .andExpect(status().isCreated())
                     .andReturn();
@@ -281,7 +281,7 @@ class Phase5WhiteBoxScanIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "projectKey", projectKey,
-                                    "name", "Phase 5 Repo Project",
+                                    "name", "WhiteBox Repo Project",
                                     "environment", "LAB"))))
                     .andExpect(status().isCreated());
 
@@ -348,11 +348,11 @@ class Phase5WhiteBoxScanIntegrationTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.errorCode").value("ACCESS_DENIED"));
 
-            // Execute Phase 5 white-box scan with explicit correlation ID
+            // Execute white-box scan with explicit correlation ID
             MvcResult scanExecRes = mockMvc.perform(
                             post("/api/v1/assessments/" + assessmentKey + "/execute-security")
                                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
-                                    .header("X-Correlation-ID", "phase5-corr-" + suffix)
+                                    .header("X-Correlation-ID", "wb-corr-" + suffix)
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"profile\":\"SAFE\"}"))
                     .andExpect(status().isOk())
@@ -364,7 +364,7 @@ class Phase5WhiteBoxScanIntegrationTest {
                     .andExpect(jsonPath("$.data.vulnerabilities", hasSize(3)))
                     .andExpect(jsonPath("$.data.scans[*].scannerName", hasItem("GITLEAKS")))
                     .andReturn();
-            assertEquals("phase5-corr-" + suffix, LAST_CORR_ID.get());
+            assertEquals("wb-corr-" + suffix, LAST_CORR_ID.get());
 
             JsonNode scanData = readData(scanExecRes);
             long firstScanId = scanData.get("scans").get(0).get("id").asLong();

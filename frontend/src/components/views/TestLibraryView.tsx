@@ -19,7 +19,7 @@ export function TestLibraryView({
 }: TestLibraryViewProps) {
   const [activeTab, setActiveTab] = useState<'suites' | 'risks'>('suites');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
-  const [phaseFilter, setPhaseFilter] = useState<'ALL' | 'ACTIVE' | 'UPCOMING'>('ALL');
+  const [readinessFilter, setReadinessFilter] = useState<'ALL' | 'ACTIVE' | 'PREVIEW'>('ALL');
   const [riskFilter, setRiskFilter] = useState('ALL');
   const [riskDomainFilter, setRiskDomainFilter] = useState('ALL');
   const [riskSeverityFilter, setRiskSeverityFilter] = useState('ALL');
@@ -38,8 +38,8 @@ export function TestLibraryView({
 
   const filteredTests = SECURITY_TEST_LIBRARY.filter((item) => {
     if (categoryFilter !== 'ALL' && item.category !== categoryFilter) return false;
-    if (phaseFilter === 'ACTIVE' && item.status !== 'ACTIVE') return false;
-    if (phaseFilter === 'UPCOMING' && item.status === 'ACTIVE') return false;
+    if (readinessFilter === 'ACTIVE' && item.status !== 'ACTIVE') return false;
+    if (readinessFilter === 'PREVIEW' && item.status === 'ACTIVE') return false;
     if (riskFilter !== 'ALL' && item.risk !== riskFilter) return false;
     if (globalSearch.trim()) {
       const q = globalSearch.trim().toLowerCase();
@@ -87,7 +87,7 @@ export function TestLibraryView({
 
   function resetSuiteFilters() {
     setCategoryFilter('ALL');
-    setPhaseFilter('ALL');
+    setReadinessFilter('ALL');
     setRiskFilter('ALL');
   }
 
@@ -112,8 +112,8 @@ export function TestLibraryView({
           </h1>
           <p className="text-xs text-[#8B98A5]">
             {SECURITY_TEST_LIBRARY.length} OWASP Web/API/LLM test suites and{' '}
-            {SECURITY_RISK_CATALOG.length} mapped application security risks across Active Phases
-            4–6 and Planned Phases 7–13.
+            {SECURITY_RISK_CATALOG.length} mapped application security risks across active QA,
+            AppSec, and AI protection controls.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -156,14 +156,14 @@ export function TestLibraryView({
             actions={
               <div className="flex flex-wrap items-center gap-2">
                 <select
-                  aria-label="Filter tests by phase readiness"
-                  value={phaseFilter}
-                  onChange={(e) => setPhaseFilter(e.target.value as 'ALL' | 'ACTIVE' | 'UPCOMING')}
+                  aria-label="Filter tests by availability"
+                  value={readinessFilter}
+                  onChange={(e) => setReadinessFilter(e.target.value as 'ALL' | 'ACTIVE' | 'PREVIEW')}
                   className="rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1 text-[11px] text-[#E6EDF3]"
                 >
-                  <option value="ALL">All Phases</option>
-                  <option value="ACTIVE">Active (Phases 4–6)</option>
-                  <option value="UPCOMING">Upcoming (Phases 7–13)</option>
+                  <option value="ALL">All Suites</option>
+                  <option value="ACTIVE">Production Active</option>
+                  <option value="PREVIEW">Beta &amp; Preview</option>
                 </select>
                 <select
                   aria-label="Filter tests by severity"
@@ -261,8 +261,8 @@ export function TestLibraryView({
                         />
                         <StatusBadge label={item.category} tone="neutral" />
                         <StatusBadge
-                          label={item.targetPhase}
-                          tone={item.status === 'ACTIVE' ? 'lime' : item.status === 'PHASE_4_6_READY' ? 'cyan' : 'violet'}
+                          label={item.releaseTier}
+                          tone={item.status === 'ACTIVE' ? 'lime' : item.status === 'BETA_READY' ? 'cyan' : 'violet'}
                         />
                       </div>
                     </div>
@@ -274,7 +274,7 @@ export function TestLibraryView({
 
           <Panel
             title="Test Case Specification"
-            subtitle={`Version ${displayedTest.version} · ${displayedTest.targetPhase} · Non-destructive authorized execution`}
+            subtitle={`Version ${displayedTest.version} · ${displayedTest.releaseTier} · Non-destructive authorized execution`}
             className="lg:col-span-5"
             actions={<BookOpen className="h-4 w-4 text-[#A3E635]" />}
           >
@@ -316,7 +316,7 @@ export function TestLibraryView({
         <div className="grid gap-4 lg:grid-cols-12">
           <Panel
             title={`Application Security Risk Registry (${filteredRisks.length})`}
-            subtitle="Mapped across OWASP Web/API/LLM Top 10 and Phases 7–13 controls"
+            subtitle="Mapped across OWASP Web/API/LLM Top 10 and platform controls"
             className="lg:col-span-7"
             actions={
               <div className="flex flex-wrap gap-2">
@@ -379,7 +379,7 @@ export function TestLibraryView({
                           label={risk.severity}
                           tone={risk.severity === 'CRITICAL' ? 'red' : risk.severity === 'HIGH' ? 'orange' : 'amber'}
                         />
-                        <StatusBadge label={risk.phaseStatus} tone="violet" />
+                        <StatusBadge label={risk.capabilityStatus} tone="violet" />
                       </div>
                     </div>
                     <p className="mt-1 font-semibold text-[#F8FAFC]">{risk.name}</p>

@@ -3,7 +3,7 @@
 ## Objectives
 - **RPO (Local/Lab):** Daily or pre-migration snapshot (`24h` max; on-demand before schema changes).
 - **RTO:** `< 10 minutes` via `pg_restore`, `mongorestore`, and RDB/Cypher reload.
-- **Security:** Generated dump artifacts (`*.dump`, `*.archive.gz`, `*.rdb`, timestamped folders) MUST NEVER be committed to Git. Encrypt off-host backups before cloud upload (Phase 14).
+- **Security:** Generated dump artifacts (`*.dump`, `*.archive.gz`, `*.rdb`, timestamped folders) MUST NEVER be committed to Git. Encrypt off-host backups before cloud upload.
 
 ## Usage
 Create backups for all running database containers:

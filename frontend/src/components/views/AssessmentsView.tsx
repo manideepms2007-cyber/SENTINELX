@@ -145,7 +145,7 @@ export function AssessmentsView({
       });
       await onRefresh();
       onStatus(
-        `Completed Phase 4 QA for ${assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed, ${qa.bugs.length} defect(s) logged`,
+        `Completed QA execution for ${assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed, ${qa.bugs.length} defect(s) logged`,
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA execution failed');
@@ -162,7 +162,7 @@ export function AssessmentsView({
       });
       await onRefresh();
       onStatus(
-        `Completed Phase 6 DAST/API scan for ${assessmentKey}: ${dast.dastCount ?? 0} OWASP ZAP, ${dast.apiSecurityCount ?? 0} API Security finding(s)`,
+        `Completed DAST/API scan for ${assessmentKey}: ${dast.dastCount ?? 0} OWASP ZAP, ${dast.apiSecurityCount ?? 0} API Security finding(s)`,
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'DAST scan failed');
@@ -177,7 +177,7 @@ export function AssessmentsView({
       const sec = await sentinelApi.executeSecurity(token, assessmentKey, { profile: 'SAFE' });
       await onRefresh();
       onStatus(
-        `Completed Phase 5 security scan for ${assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
+        `Completed white-box security scan for ${assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Security scan failed');
@@ -341,7 +341,7 @@ export function AssessmentsView({
                     </span>
                   ) : (
                     <span>
-                      {' · '}No repositoryUrl attached (runs Phase 4 QA + Phase 6 OWASP ZAP / API
+                      {' · '}No repositoryUrl attached (runs QA automation + OWASP ZAP / API
                       Security checks).
                     </span>
                   )}

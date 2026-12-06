@@ -1,4 +1,4 @@
-"""Deterministic rule-based risk baseline used for benchmarking ML models in Phase 8."""
+"""Deterministic rule-based risk baseline used for benchmarking ML triage models."""
 
 from __future__ import annotations
 

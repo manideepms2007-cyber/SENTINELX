@@ -1,4 +1,4 @@
-"""Phase 5 white-box and Phase 6 black-box security scanner adapters."""
+"""White-box and black-box security scanner adapters."""
 
 from sentinelx_security.scanners.models import (
     DependencyComponent,

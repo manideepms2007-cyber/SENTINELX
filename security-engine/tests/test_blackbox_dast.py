@@ -1,4 +1,4 @@
-"""Unit and live HTTP integration tests for Phase 6 Black-Box DAST & API Security scanners."""
+"""Unit and live HTTP integration tests for Black-Box DAST & API Security scanners."""
 
 from __future__ import annotations
 
@@ -173,7 +173,7 @@ def test_engines_endpoint_marks_api_security_active() -> None:
     engines = {item["id"]: item for item in resp.json()["engines"]}
     assert len(engines) == 5
     assert engines["api-security"]["status"] == "ACTIVE"
-    assert engines["api-security"]["target_phase"] == 6
+    assert engines["api-security"]["support_tier"] == "GA"
 
 
 def test_blackbox_endpoint_enforces_allowlist_and_endpoint_scope() -> None:

@@ -1,4 +1,4 @@
-"""Phase 7 ephemeral non-root container isolation & resource-limit execution policies."""
+"""Ephemeral non-root container isolation & resource-limit execution policies."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ except ImportError:  # Windows does not provide POSIX resource limits.
     resource = None  # type: ignore[assignment]
 
 
-DEFAULT_WORKER_IMAGE = "sentinelx/security-worker:phase7"
+DEFAULT_WORKER_IMAGE = "sentinelx/security-worker:latest"
 
 
 @dataclass(frozen=True)

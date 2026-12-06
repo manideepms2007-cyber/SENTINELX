@@ -18,7 +18,7 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Coordinates Phase 4 UI, API, Performance, Accessibility, Compatibility, and Regression probes.
+ * Coordinates automated UI, API, Performance, Accessibility, Compatibility, and Regression probes.
  */
 public final class QaAssessmentCoordinator {
 
@@ -29,7 +29,7 @@ public final class QaAssessmentCoordinator {
     }
 
     /**
-     * Executes requested Phase 4 QA checks strictly against a scope-validated target.
+     * Executes requested automated QA checks strictly against a scope-validated target.
      */
     public QaSuiteReport execute(QaCategoryRunSpec spec) {
         Objects.requireNonNull(spec, "spec must not be null");
@@ -41,7 +41,7 @@ public final class QaAssessmentCoordinator {
         if ("WHITE_BOX".equalsIgnoreCase(spec.mode()) || !hasHttpTarget) {
             List<QaExecutedCheck> whiteBoxChecks = List.of(new QaExecutedCheck(
                     "QA-SCOPE-INFO",
-                    "White-box repository checks scheduled for Phase 5 SAST/SCA worker",
+                    "White-box repository checks delegated to security SAST/SCA worker",
                     "SECURITY_QA",
                     "P2",
                     "SKIPPED",
@@ -273,7 +273,7 @@ public final class QaAssessmentCoordinator {
         if (categories.contains("DEPENDENCY_TESTING")) {
             checks.add(new QaExecutedCheck(
                     "QA-SCA-INFO",
-                    "Dependency SCA scan reserved for Phase 5 Trivy/Semgrep worker",
+                    "Dependency SCA scan delegated to Trivy/Semgrep worker",
                     "SECURITY_QA",
                     "P2",
                     "SKIPPED",

@@ -35,7 +35,7 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
               contamination across authorized RAG apps.
             </p>
           </div>
-          <StatusBadge label="PHASE 5-8 VECTOR CONNECTOR" tone="violet" />
+          <StatusBadge label="VECTOR SECURITY CONNECTOR" tone="violet" />
         </div>
 
         <div className="grid gap-4 lg:grid-cols-2">
@@ -71,12 +71,12 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
           <Panel title="RAG Assessment Checks">
             <div className="space-y-2 text-xs">
               {[
-                { name: 'Unauthorized Document Access', risk: 'CRITICAL', status: 'READY (PH 8)' },
-                { name: 'Cross-Tenant Retrieval Leakage', risk: 'CRITICAL', status: 'READY (PH 8)' },
-                { name: 'Vector Store Embedding Poisoning', risk: 'CRITICAL', status: 'PHASE 8' },
-                { name: 'Untrusted Context Contamination', risk: 'HIGH', status: 'PHASE 8' },
-                { name: 'Indirect Delimiter Instruction Override', risk: 'HIGH', status: 'PHASE 8' },
-                { name: 'Missing Source Attribution Check', risk: 'MEDIUM', status: 'PHASE 8' },
+                { name: 'Unauthorized Document Access', risk: 'CRITICAL', status: 'BETA READY' },
+                { name: 'Cross-Tenant Retrieval Leakage', risk: 'CRITICAL', status: 'BETA READY' },
+                { name: 'Vector Store Embedding Poisoning', risk: 'CRITICAL', status: 'PREVIEW' },
+                { name: 'Untrusted Context Contamination', risk: 'HIGH', status: 'PREVIEW' },
+                { name: 'Indirect Delimiter Instruction Override', risk: 'HIGH', status: 'PREVIEW' },
+                { name: 'Missing Source Attribution Check', risk: 'MEDIUM', status: 'PREVIEW' },
               ].map((check) => (
                 <div
                   key={check.name}
@@ -112,7 +112,7 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
               against excessive autonomy.
             </p>
           </div>
-          <StatusBadge label="PHASE 5-8 AGENT SANDBOX" tone="violet" />
+          <StatusBadge label="AGENT POLICY SANDBOX" tone="violet" />
         </div>
 
         <Panel
@@ -138,21 +138,21 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
                     scope: 'TargetScopeService allowlist only',
                     approval: 'Pre-authorized asset required',
                     risk: 'HIGH',
-                    state: 'ENFORCED (PH 3.5)',
+                    state: 'ENFORCED',
                   },
                   {
                     tool: 'repo_static_reader',
                     scope: 'Tenant repository_url read-only',
                     approval: 'Auto-allowed for verified repo',
                     risk: 'MEDIUM',
-                    state: 'ENFORCED (PH 5)',
+                    state: 'ENFORCED',
                   },
                   {
                     tool: 'agent_path_traversal_guard',
                     scope: 'Canonical tenant workspace root only',
                     approval: 'Schema regex + symlink rejection',
                     risk: 'HIGH',
-                    state: 'PHASE 7-8 TARGET',
+                    state: 'POLICY GUARDED',
                   },
                   {
                     tool: 'db_mutation_or_delete',
@@ -225,7 +225,7 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
               <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#A3E635]" />
               <span>
                 Severity-weighted finding deductions join this coverage score alongside active
-                Phase 5–6 findings once Phase 7–8 host and AI risk scoring activates.
+                SAST/SCA, DAST, and AI risk scoring telemetry.
               </span>
             </p>
           </div>

@@ -1,4 +1,4 @@
-"""Unit and HTTP integration tests for Phase 5 SAST, SCA, and Secret scanners."""
+"""Unit and HTTP integration tests for SAST, SCA, and Secret scanners."""
 
 from __future__ import annotations
 

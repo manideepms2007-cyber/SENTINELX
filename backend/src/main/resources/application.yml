@@ -94,7 +94,7 @@ sentinelx:
   platform:
     version: 0.1.0-SNAPSHOT
     architecture: modular-monolith
-    current-phase: PHASE_7_ISOLATION_QA_AGENTS
+    mode: ENTERPRISE_MULTI_TENANT
     env: ${SENTINELX_ENV:development}
   security-engine:
     base-url: ${SECURITY_ENGINE_URL:http://127.0.0.1:8000}

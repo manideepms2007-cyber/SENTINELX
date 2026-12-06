@@ -13,7 +13,7 @@ import org.openqa.selenium.edge.EdgeOptions;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
-public class Phase4UiAndAccessibilityTest {
+public class UiAndAccessibilityTest {
 
     @Test
     public void auditsAccessibilityAndCapturesScreenshotForAuthorizedTarget() throws IOException {

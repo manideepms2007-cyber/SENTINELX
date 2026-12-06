@@ -60,7 +60,7 @@ def test_python_polyglot_db_connectivity_and_validation() -> None:
             "service": "security-engine",
             "level": "INFO",
             "correlation_id": f"corr-{suffix}",
-            "message": "Phase 2 MongoDB log verification",
+            "message": "MongoDB log verification",
             "context": {"test": True},
             "timestamp": datetime.now(UTC),
         }
@@ -83,7 +83,7 @@ def test_python_polyglot_db_connectivity_and_validation() -> None:
             "assessment_id": f"assess-{suffix}",
             "project_id": f"py-proj-{suffix}",
             "scan_id": f"py-scan-{suffix}",
-            "title": "Phase 2 MongoDB Assessment Validation",
+            "title": "MongoDB Assessment Validation",
             "findings": [],
             "status": "DRAFT",
             "created_at": datetime.now(UTC),

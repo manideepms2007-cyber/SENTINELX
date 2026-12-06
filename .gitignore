@@ -107,3 +107,13 @@ logs/
 Thumbs.db
 desktop.ini
 
+# Internal development notes & external backup artifacts
+PROJECT_STATUS.md
+ROADMAP.md
+documentation/phase-reports/
+documentation/PHASE_*.md
+documentation/12-saas-platform-roadmap.md
+docs/COMPETITOR_GAP_ANALYSIS.md
+docs/PROJECT_RISK_REGISTER.md
+*internal_backup*/
+

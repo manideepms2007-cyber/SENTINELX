@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Request and response DTOs for Phase 4 QA execution, evidence screenshots, and defect logging.
+ * Request and response DTOs for automated QA execution, evidence screenshots, and defect logging.
  */
 public final class QaDtos {
 

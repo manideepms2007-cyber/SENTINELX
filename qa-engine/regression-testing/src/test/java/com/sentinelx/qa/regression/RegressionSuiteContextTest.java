@@ -8,7 +8,7 @@ public class RegressionSuiteContextTest {
     @Test
     public void smokeContextValidatesLocalUiBaseUrlAgainstScopeGuard() {
         RegressionSuiteContext context = RegressionSuiteContext.smokeContext();
-        Assert.assertEquals(context.suiteName(), "phase1-smoke-suite");
+        Assert.assertEquals(context.suiteName(), "default-smoke-suite");
         context.scopeGuard().assertAuthorized(context.uiConfig().baseUrl());
     }
 }

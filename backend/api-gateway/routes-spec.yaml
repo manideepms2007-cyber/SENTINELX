@@ -6,9 +6,9 @@ routes:
   - id: auth-endpoints
     pathPrefix: /api/v1/auth/**
     targetModule: authentication
-    targetPhase: 3
+    access: public
   - id: security-worker-proxy
     pathPrefix: /api/v1/scans/**
     targetModule: security-engine
-    targetPhase: 5
+    access: authenticated
 
