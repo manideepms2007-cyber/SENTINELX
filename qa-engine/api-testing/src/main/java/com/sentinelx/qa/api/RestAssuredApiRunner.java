@@ -12,6 +12,7 @@ import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -55,11 +56,7 @@ public final class RestAssuredApiRunner {
             throw new IllegalArgumentException("Read-only QA probe only allows GET, HEAD, or OPTIONS: " + normalizedMethod);
         }
 
-        RestAssuredConfig config = RestAssuredConfig.newConfig()
-                .redirect(RedirectConfig.redirectConfig().followRedirects(false))
-                .httpClient(HttpClientConfig.httpClientConfig()
-                        .setParam("http.connection.timeout", timeoutMs)
-                        .setParam("http.socket.timeout", timeoutMs));
+        RestAssuredConfig config = buildRestAssuredConfig();
 
         long startNanos = System.nanoTime();
         URI targetUri = URI.create(targetUrl);
@@ -104,6 +101,15 @@ public final class RestAssuredApiRunner {
         }
     }
 
+    private RestAssuredConfig buildRestAssuredConfig() {
+        Duration timeout = Duration.ofMillis(timeoutMs);
+        return RestAssuredConfig.newConfig()
+                .redirect(RedirectConfig.redirectConfig().followRedirects(false))
+                .httpClient(HttpClientConfig.httpClientConfig()
+                        .connectTimeout(timeout)
+                        .readTimeout(timeout));
+    }
+
     private static Response executeWithDualStackFallback(
             RestAssuredConfig config,
             URI targetUri,
@@ -143,11 +149,7 @@ public final class RestAssuredApiRunner {
         if (!CONTRACT_METHODS.contains(normalizedMethod)) {
             throw new IllegalArgumentException("Unsupported HTTP method for contract probe: " + normalizedMethod);
         }
-        RestAssuredConfig config = RestAssuredConfig.newConfig()
-                .redirect(RedirectConfig.redirectConfig().followRedirects(false))
-                .httpClient(HttpClientConfig.httpClientConfig()
-                        .setParam("http.connection.timeout", timeoutMs)
-                        .setParam("http.socket.timeout", timeoutMs));
+        RestAssuredConfig config = buildRestAssuredConfig();
         long startNanos = System.nanoTime();
         URI targetUri = URI.create(targetUrl);
         try {
@@ -202,11 +204,7 @@ public final class RestAssuredApiRunner {
         URI base = URI.create(baseUrl.trim());
         URI rootOrigin = URI.create(base.getScheme() + "://" + base.getAuthority() + "/");
         List<String> candidates = List.of("/openapi.json", "/v3/api-docs", "/swagger.json");
-        RestAssuredConfig config = RestAssuredConfig.newConfig()
-                .redirect(RedirectConfig.redirectConfig().followRedirects(false))
-                .httpClient(HttpClientConfig.httpClientConfig()
-                        .setParam("http.connection.timeout", timeoutMs)
-                        .setParam("http.socket.timeout", timeoutMs));
+        RestAssuredConfig config = buildRestAssuredConfig();
         for (String rel : candidates) {
             URI specUri = rootOrigin.resolve(rel);
             scopeGuard.assertAuthorized(specUri.toString());
