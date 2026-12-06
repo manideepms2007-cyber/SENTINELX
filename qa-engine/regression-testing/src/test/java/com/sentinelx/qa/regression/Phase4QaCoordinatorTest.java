@@ -4,6 +4,7 @@ import com.sentinelx.qa.api.TargetScopeGuard;
 import com.sentinelx.qa.ui.UiDriverConfig;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Executors;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -26,19 +28,24 @@ public class Phase4QaCoordinatorTest {
                 """;
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/app", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] bytes = flawedHtml.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
             exchange.sendResponseHeaders(200, bytes.length);
-            exchange.getResponseBody().write(bytes);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
         });
         server.createContext("/hero.png", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] emptyGif = new byte[] {71, 73, 70, 56, 57, 97, 1, 0, 1, 0};
             exchange.getResponseHeaders().add("Content-Type", "image/gif");
             exchange.sendResponseHeaders(200, emptyGif.length);
-            exchange.getResponseBody().write(emptyGif);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(emptyGif);
+            }
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         Path tempDir = Files.createTempDirectory("sentinelx-qa-reg");
         try {
@@ -64,9 +71,13 @@ public class Phase4QaCoordinatorTest {
                     2_000L));
 
             Assert.assertEquals(report.assessmentKey(), "ASM-TEST-100");
-            Assert.assertEquals(report.checks().size(), 6);
-            Assert.assertTrue(report.passedCount() >= 3);
-            Assert.assertTrue(report.failedCount() >= 2);
+            Assert.assertEquals(report.checks().size(), 6, "checks=" + report.checks());
+            Assert.assertTrue(
+                    report.passedCount() >= 3,
+                    "Expected >=3 passed checks, got passed=" + report.passedCount()
+                            + ", failed=" + report.failedCount()
+                            + ", checks=" + report.checks());
+            Assert.assertTrue(report.failedCount() >= 2, "checks=" + report.checks());
             Assert.assertFalse(report.defects().isEmpty());
             Assert.assertTrue(Files.exists(tempDir.resolve("ASM-TEST-100-ui.png")));
 

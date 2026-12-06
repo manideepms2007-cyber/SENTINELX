@@ -35,6 +35,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,6 +56,7 @@ public class ProjectGovernanceService {
     private final AuditService auditService;
     private final TargetScopeService targetScopeService;
     private final TenantAccessService tenantAccessService;
+    private final OwnershipProofVerifier ownershipProofVerifier;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public ProjectGovernanceService(
@@ -66,6 +68,22 @@ public class ProjectGovernanceService {
             AuditService auditService,
             TargetScopeService targetScopeService,
             TenantAccessService tenantAccessService) {
+        this(projectRepository, assetRepository, userRepository, redisStateService,
+                assetGraphService, auditService, targetScopeService, tenantAccessService,
+                new OwnershipProofVerifier());
+    }
+
+    @Autowired
+    public ProjectGovernanceService(
+            ProjectRepository projectRepository,
+            AssetRepository assetRepository,
+            UserRepository userRepository,
+            RedisStateService redisStateService,
+            AssetGraphService assetGraphService,
+            AuditService auditService,
+            TargetScopeService targetScopeService,
+            TenantAccessService tenantAccessService,
+            OwnershipProofVerifier ownershipProofVerifier) {
         this.projectRepository = projectRepository;
         this.assetRepository = assetRepository;
         this.userRepository = userRepository;
@@ -74,6 +92,9 @@ public class ProjectGovernanceService {
         this.auditService = auditService;
         this.targetScopeService = targetScopeService;
         this.tenantAccessService = tenantAccessService;
+        this.ownershipProofVerifier = ownershipProofVerifier != null
+                ? ownershipProofVerifier
+                : new OwnershipProofVerifier();
     }
 
     @Transactional(readOnly = true)
@@ -302,6 +323,18 @@ public class ProjectGovernanceService {
                     actor, actor.getUsername(), "ASSET_VERIFICATION", "ASSET", String.valueOf(asset.getId()),
                     "DENIED", ipAddress, Map.of("projectKey", project.getProjectKey(), "reason", "TOKEN_MISMATCH"));
             throw new ScopeViolationException("Ownership verification failed: verification token mismatch");
+        }
+        try {
+            ownershipProofVerifier.verifyExternalProof(
+                    asset, asset.getVerificationMethod(), asset.getVerificationToken());
+        } catch (ScopeViolationException ex) {
+            auditService.recordGuaranteed(
+                    actor, actor.getUsername(), "ASSET_VERIFICATION", "ASSET", String.valueOf(asset.getId()),
+                    "DENIED", ipAddress, Map.of(
+                            "projectKey", project.getProjectKey(),
+                            "reason", "EXTERNAL_PROOF_FAILED",
+                            "verificationMethod", String.valueOf(asset.getVerificationMethod())));
+            throw ex;
         }
 
         Instant now = Instant.now();

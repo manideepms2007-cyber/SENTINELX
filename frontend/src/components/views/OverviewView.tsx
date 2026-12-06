@@ -99,13 +99,13 @@ export function OverviewView({
             Security &amp; Quality Overview
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Real-time control plane, Phase 4 QA, and Phase 5 SAST/SCA security telemetry for{' '}
+            Real-time control plane, Phase 4 QA, Phase 5 SAST/SCA, and Phase 6 DAST/API telemetry for{' '}
             <code className="text-[#A3E635]">{selectedProject || 'workspace'}</code>.{' '}
-            {scans.length > 0 && `${scans.length} white-box scan(s) recorded.`}
+            {scans.length > 0 && `${scans.length} security scan(s) recorded.`}
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="PHASE 5 SAST & SCA ACTIVE" tone="lime" />
+          <StatusBadge label="PHASE 6 DAST & API ACTIVE" tone="lime" />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>
@@ -141,7 +141,7 @@ export function OverviewView({
         <KpiCard
           label="Open Defects & Findings"
           value={openDefects}
-          hint={`${vulnerabilities.length} SAST/SCA · ${bugs.length} QA bugs`}
+          hint={`${vulnerabilities.length} Security · ${bugs.length} QA bugs`}
           accent={openDefects > 0 ? 'red' : 'green'}
           onClick={() => onNavigate('findings')}
         />

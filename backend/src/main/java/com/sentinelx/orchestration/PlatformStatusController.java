@@ -52,10 +52,17 @@ public class PlatformStatusController {
                 new ModuleDescriptor(
                         "qa-engine", "QA Automation Framework", "Quality", "Java 21 / Playwright", "ACTIVE", 4),
                 new ModuleDescriptor(
-                        "security-engine", "Vulnerability & SAST/SCA Engine",
-                        "Cybersecurity", "Python 3.12 / FastAPI (Semgrep, Trivy, Gitleaks)", "ACTIVE", 5),
+                        "security-engine", "Vulnerability, SAST/SCA & DAST Engine",
+                        "Cybersecurity",
+                        "Python 3.12 / FastAPI (OWASP ZAP, API Security, Semgrep, Trivy, Gitleaks)",
+                        "ACTIVE", 6),
                 new ModuleDescriptor(
-                        "ai-engine", "Vulnerability Intelligence Engine", "AI/ML", "Python 3.12", "INITIALIZED", 8),
+                        "ai-engine",
+                        "AI Threat Intelligence, Copilot, Auto-Fix & Optimizer Engine",
+                        "AI/ML",
+                        "Python 3.12 (Threat Correlation, Chatbot, AST Code Fix, Complexity Optimizer)",
+                        "ACTIVE",
+                        8),
                 new ModuleDescriptor(
                         "forensics-engine", "Digital Forensics & Custody", "Forensics", "Python 3.12", "INITIALIZED", 9)));
     }

@@ -51,7 +51,7 @@ if ($probeExit -eq 0) {
 if ($probeText -match 'os error 4551|Application Control policy has blocked') {
     Write-Host "[WARN] Windows Smart App Control blocked .venv Python shim (os error 4551)." -ForegroundColor Yellow
     Write-Host "       Falling back to signed system Python 3.12 with workspace PYTHONPATH..." -ForegroundColor Yellow
-    $env:PYTHONPATH = "$(Join-Path $repoRoot 'security-engine\src');$(Join-Path $repoRoot '.venv\Lib\site-packages')"
+    $env:PYTHONPATH = "$(Join-Path $repoRoot 'security-engine\src');$(Join-Path $repoRoot 'ai-engine\src');$(Join-Path $repoRoot 'forensics-engine\src');$(Join-Path $repoRoot '.venv\Lib\site-packages')"
     Push-Location (Join-Path $repoRoot "security-engine")
     try {
         $fallbackPy = Resolve-FallbackPython312

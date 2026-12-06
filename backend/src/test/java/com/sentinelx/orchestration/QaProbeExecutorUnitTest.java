@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.sentinelx.orchestration.QaProbeExecutor.ProbeBatchOutcome;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -15,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 
 class QaProbeExecutorUnitTest {
@@ -38,14 +40,17 @@ class QaProbeExecutorUnitTest {
                 """;
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
             exchange.getResponseHeaders().add("X-Content-Type-Options", "nosniff");
             exchange.getResponseHeaders().add("X-Frame-Options", "DENY");
             exchange.sendResponseHeaders(200, bytes.length);
-            exchange.getResponseBody().write(bytes);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         Path tempShots = Files.createTempDirectory("sentinelx-unit-shots");
         try {
@@ -69,8 +74,8 @@ class QaProbeExecutorUnitTest {
                     false,
                     null);
 
-            assertEquals(7, outcome.passedCount());
-            assertEquals(0, outcome.failedCount());
+            assertEquals(7, outcome.passedCount(), () -> "Unexpected check results: " + outcome.checks());
+            assertEquals(0, outcome.failedCount(), () -> "Unexpected defects: " + outcome.defects());
             assertEquals(100, outcome.accessibilityScore());
             assertTrue(outcome.defects().isEmpty());
             Path expectedPng = tempShots.resolve("ASM-UNIT001").resolve("ASM-UNIT001-ui.png");
@@ -128,14 +133,17 @@ class QaProbeExecutorUnitTest {
             if (ipv6Server != null) {
                 HttpServer activeV6 = ipv6Server;
                 activeV6.createContext("/", exchange -> {
+                    exchange.getRequestBody().readAllBytes();
                     String okHtml = "<!doctype html><html lang=\"en\"><head><title>V6</title></head>"
                             + "<body><h1>OK</h1></body></html>";
                     byte[] bytes = okHtml.getBytes(StandardCharsets.UTF_8);
                     exchange.getResponseHeaders().add("Content-Type", "text/html");
                     exchange.sendResponseHeaders(200, bytes.length);
-                    exchange.getResponseBody().write(bytes);
-                    exchange.close();
+                    try (OutputStream out = exchange.getResponseBody()) {
+                        out.write(bytes);
+                    }
                 });
+                activeV6.setExecutor(Executors.newCachedThreadPool());
                 activeV6.start();
                 try {
                     ProbeBatchOutcome v6Outcome = executor.executeProbes(

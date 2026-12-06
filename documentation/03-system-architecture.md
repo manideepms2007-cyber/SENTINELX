@@ -20,4 +20,4 @@ SentinelX starts as a **Multi-Tenant Modular Monolith** in Java 21 (`backend/`) 
    - **Neo4j 5 (`graph`):** Application-asset-dependency-vulnerability knowledge graph.
    - **Apache Kafka KRaft (`events`):** Real-time event bus and CI/CD webhook dispatch (Phase 10–11).
 
-See [ADR-001](adr/ADR-001-modular-monolith-and-tech-stack.md), [ADR-002](adr/ADR-002-polyglot-persistence.md), and [ADR-003](adr/ADR-003-multi-tenant-developer-platform.md) for architectural decision records.
+See [ADR-001](adr/ADR-001-modular-monolith-and-tech-stack.md), [ADR-002](adr/ADR-002-code-quality-and-static-analysis.md), and [ADR-003](adr/ADR-003-multi-tenant-developer-platform.md) for architectural decision records.

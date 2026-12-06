@@ -21,6 +21,7 @@ import {
 } from '../api/client';
 import { type NavViewId } from '../data/platformCatalog';
 import { AppShell } from './layout/AppShell';
+import { AiCopilotView } from './views/AiCopilotView';
 import { AiModulesView } from './views/AiModulesView';
 import { AssessmentsView } from './views/AssessmentsView';
 import { FindingsView } from './views/FindingsView';
@@ -52,12 +53,14 @@ export function GovernanceWorkspace({
   const token = session.accessToken;
   const role = session.user.role;
   const isAdmin = role === 'ADMINISTRATOR';
-  const canViewAudit = isAdmin || role === 'SECURITY_ANALYST';
+  const canViewAudit = isAdmin;
 
   const [activeView, setActiveView] = useState<NavViewId>('overview');
   const [globalSearch, setGlobalSearch] = useState('');
   const [preselectedCategories, setPreselectedCategories] = useState<string[] | undefined>(undefined);
   const [selectedAssessmentKey, setSelectedAssessmentKey] = useState('');
+  const [aiInitialTab, setAiInitialTab] = useState<'chat' | 'threats' | 'fix' | 'optimize'>('chat');
+  const [aiVulnId, setAiVulnId] = useState<number | null>(null);
 
   const [orgs, setOrgs] = useState<OrganizationSummary[]>([]);
   const [selectedOrgSlug, setSelectedOrgSlug] = useState('');
@@ -100,113 +103,122 @@ export function GovernanceWorkspace({
     setErrorMessage(msg);
   }, []);
 
-  const loadAll = useCallback(async () => {
-    try {
-      const orgList = await sentinelApi.listOrgs(token);
-      setOrgs(orgList);
-      const effectiveSlug = selectedOrgSlug || orgList[0]?.slug || '';
-      if (effectiveSlug && effectiveSlug !== selectedOrgSlug) {
-        setSelectedOrgSlug(effectiveSlug);
+  const loadAll = useCallback(
+    async (overrides?: { orgSlug?: string; projectKey?: string }) => {
+      try {
+        const orgList = await sentinelApi.listOrgs(token);
+        setOrgs(orgList);
+        const effectiveSlug =
+          overrides?.orgSlug !== undefined
+            ? overrides.orgSlug
+            : selectedOrgSlug || orgList[0]?.slug || '';
+        if (effectiveSlug && effectiveSlug !== selectedOrgSlug) {
+          setSelectedOrgSlug(effectiveSlug);
+        }
+
+        const callerOrg = orgList.find((item) => item.slug === effectiveSlug);
+        const callerOrgRole = callerOrg?.callerRole;
+        const callerCanManageOrg =
+          callerOrgRole === 'OWNER' ||
+          callerOrgRole === 'ADMIN' ||
+          callerOrgRole === 'PLATFORM_ADMIN' ||
+          (!callerOrg && isAdmin);
+
+        const targetProjectHint =
+          overrides?.projectKey !== undefined ? overrides.projectKey : selectedProject;
+
+        const usersPromise = isAdmin
+          ? sentinelApi.listUsers(token)
+          : Promise.resolve<UserSummary[] | null>(null);
+        const auditPromise = canViewAudit
+          ? sentinelApi.listAuditLogs(token)
+          : Promise.resolve<AuditLogSummary[] | null>(null);
+        const projPromise = effectiveSlug
+          ? sentinelApi.listOrgProjects(token, effectiveSlug)
+          : sentinelApi.listProjects(token);
+        const keysPromise =
+          effectiveSlug && callerCanManageOrg
+            ? sentinelApi.listApiKeys(token, effectiveSlug)
+            : Promise.resolve([]);
+        const membersPromise =
+          effectiveSlug && callerCanManageOrg
+            ? sentinelApi.listOrgMembers(token, effectiveSlug)
+            : Promise.resolve([]);
+        const preAssetsPromise = targetProjectHint
+          ? sentinelApi.listAssets(token, targetProjectHint)
+          : Promise.resolve<AssetSummary[]>([]);
+        const preAssessmentsPromise = targetProjectHint
+          ? sentinelApi.listProjectAssessments(token, targetProjectHint)
+          : Promise.resolve<AssessmentSummary[]>([]);
+        const preBugsPromise = targetProjectHint
+          ? sentinelApi.listProjectBugs(token, targetProjectHint).catch(() => [])
+          : Promise.resolve<BugReportSummary[]>([]);
+        const preScansPromise = targetProjectHint
+          ? sentinelApi.listProjectScans(token, targetProjectHint).catch(() => [])
+          : Promise.resolve<ScanSummary[]>([]);
+        const preVulnsPromise = targetProjectHint
+          ? sentinelApi.listProjectVulnerabilities(token, targetProjectHint).catch(() => [])
+          : Promise.resolve<VulnerabilitySummary[]>([]);
+
+        const [
+          projectList,
+          keyList,
+          memberList,
+          userList,
+          logList,
+          preAssets,
+          preAssessments,
+          preBugs,
+          preScans,
+          preVulns,
+        ] = await Promise.all([
+          projPromise,
+          keysPromise,
+          membersPromise,
+          usersPromise,
+          auditPromise,
+          preAssetsPromise,
+          preAssessmentsPromise,
+          preBugsPromise,
+          preScansPromise,
+          preVulnsPromise,
+        ]);
+
+        setProjects(projectList);
+        setApiKeys(keyList);
+        setMembers(memberList);
+        if (userList) setUsers(userList);
+        if (logList) setAuditLogs(logList);
+
+        const effectiveProject = projectList.some((p) => p.projectKey === targetProjectHint)
+          ? targetProjectHint
+          : (projectList[0]?.projectKey ?? '');
+        if (effectiveProject !== selectedProject) {
+          setSelectedProject(effectiveProject);
+          setSelectedAssessmentKey('');
+        }
+
+        if (!effectiveProject) {
+          setAssets([]);
+          setAssessments([]);
+          setBugs([]);
+          setScans([]);
+          setVulnerabilities([]);
+        } else if (effectiveProject === targetProjectHint) {
+          setAssets(preAssets);
+          setAssessments(preAssessments);
+          setBugs(preBugs);
+          setScans(preScans);
+          setVulnerabilities(preVulns);
+        }
+      } catch (err) {
+        if (err instanceof ApiClientError) {
+          setErrorMessage(`[${err.errorCode}] ${err.message}`);
+        }
       }
-
-      const callerOrg = orgList.find((item) => item.slug === effectiveSlug);
-      const callerOrgRole = callerOrg?.callerRole;
-      const callerCanManageOrg =
-        callerOrgRole === 'OWNER' ||
-        callerOrgRole === 'ADMIN' ||
-        callerOrgRole === 'PLATFORM_ADMIN' ||
-        (!callerOrg && isAdmin);
-
-      const usersPromise = isAdmin
-        ? sentinelApi.listUsers(token)
-        : Promise.resolve<UserSummary[] | null>(null);
-      const auditPromise = canViewAudit
-        ? sentinelApi.listAuditLogs(token)
-        : Promise.resolve<AuditLogSummary[] | null>(null);
-      const projPromise = effectiveSlug
-        ? sentinelApi.listOrgProjects(token, effectiveSlug)
-        : sentinelApi.listProjects(token);
-      const keysPromise =
-        effectiveSlug && callerCanManageOrg
-          ? sentinelApi.listApiKeys(token, effectiveSlug)
-          : Promise.resolve([]);
-      const membersPromise =
-        effectiveSlug && callerCanManageOrg
-          ? sentinelApi.listOrgMembers(token, effectiveSlug)
-          : Promise.resolve([]);
-      const preAssetsPromise = selectedProject
-        ? sentinelApi.listAssets(token, selectedProject)
-        : Promise.resolve<AssetSummary[]>([]);
-      const preAssessmentsPromise = selectedProject
-        ? sentinelApi.listProjectAssessments(token, selectedProject)
-        : Promise.resolve<AssessmentSummary[]>([]);
-      const preBugsPromise = selectedProject
-        ? sentinelApi.listProjectBugs(token, selectedProject).catch(() => [])
-        : Promise.resolve<BugReportSummary[]>([]);
-      const preScansPromise = selectedProject
-        ? sentinelApi.listProjectScans(token, selectedProject).catch(() => [])
-        : Promise.resolve<ScanSummary[]>([]);
-      const preVulnsPromise = selectedProject
-        ? sentinelApi.listProjectVulnerabilities(token, selectedProject).catch(() => [])
-        : Promise.resolve<VulnerabilitySummary[]>([]);
-
-      const [
-        projectList,
-        keyList,
-        memberList,
-        userList,
-        logList,
-        preAssets,
-        preAssessments,
-        preBugs,
-        preScans,
-        preVulns,
-      ] = await Promise.all([
-        projPromise,
-        keysPromise,
-        membersPromise,
-        usersPromise,
-        auditPromise,
-        preAssetsPromise,
-        preAssessmentsPromise,
-        preBugsPromise,
-        preScansPromise,
-        preVulnsPromise,
-      ]);
-
-      setProjects(projectList);
-      setApiKeys(keyList);
-      setMembers(memberList);
-      if (userList) setUsers(userList);
-      if (logList) setAuditLogs(logList);
-
-      const effectiveProject = projectList.some((p) => p.projectKey === selectedProject)
-        ? selectedProject
-        : (projectList[0]?.projectKey ?? '');
-      if (effectiveProject !== selectedProject) {
-        setSelectedProject(effectiveProject);
-        setSelectedAssessmentKey('');
-      }
-
-      if (!effectiveProject) {
-        setAssets([]);
-        setAssessments([]);
-        setBugs([]);
-        setScans([]);
-        setVulnerabilities([]);
-      } else if (effectiveProject === selectedProject) {
-        setAssets(preAssets);
-        setAssessments(preAssessments);
-        setBugs(preBugs);
-        setScans(preScans);
-        setVulnerabilities(preVulns);
-      }
-    } catch (err) {
-      if (err instanceof ApiClientError) {
-        setErrorMessage(`[${err.errorCode}] ${err.message}`);
-      }
-    }
-  }, [canViewAudit, isAdmin, selectedOrgSlug, selectedProject, token]);
+    },
+    [canViewAudit, isAdmin, selectedOrgSlug, selectedProject, token],
+  );
 
   useEffect(() => {
     let active = true;
@@ -349,7 +361,7 @@ export function GovernanceWorkspace({
       });
       handleSelectOrg(created.slug);
       handleStatus(`Created workspace organization ${created.name} (${created.slug})`);
-      await loadAll();
+      await loadAll({ orgSlug: created.slug, projectKey: '' });
       return true;
     } catch (err) {
       handleError(err instanceof ApiClientError ? err.message : 'Workspace creation failed');
@@ -491,6 +503,26 @@ export function GovernanceWorkspace({
           onStatus={handleStatus}
           onError={handleError}
           onTriggerRetestWorkflow={() => handleNavigateView('assessments')}
+          onOpenAiCopilot={(tab, vulnerabilityId) => {
+            setAiInitialTab(tab);
+            setAiVulnId(vulnerabilityId ?? null);
+            setActiveView('ai');
+          }}
+        />
+      )}
+
+      {activeView === 'ai' && (
+        <AiCopilotView
+          key={`${selectedProject || 'none'}:${aiInitialTab}:${aiVulnId ?? 0}`}
+          token={token}
+          projectKey={selectedProject}
+          vulnerabilities={visibleVulnerabilities}
+          bugs={visibleBugs}
+          initialTab={aiInitialTab}
+          preselectedVulnerabilityId={aiVulnId}
+          onGoToRetest={() => handleNavigateView('assessments')}
+          onStatus={handleStatus}
+          onError={handleError}
         />
       )}
 

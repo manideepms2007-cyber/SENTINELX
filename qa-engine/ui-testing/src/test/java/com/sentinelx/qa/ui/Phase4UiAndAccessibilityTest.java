@@ -2,10 +2,12 @@ package com.sentinelx.qa.ui;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.Executors;
 import org.openqa.selenium.chrome.ChromeOptions;
 import org.openqa.selenium.edge.EdgeOptions;
 import org.testng.Assert;
@@ -50,19 +52,24 @@ public class Phase4UiAndAccessibilityTest {
 
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] bytes = accessibleHtml.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
             exchange.sendResponseHeaders(200, bytes.length);
-            exchange.getResponseBody().write(bytes);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
         });
         server.createContext("/logo.png", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] emptyGif = new byte[] {71, 73, 70, 56, 57, 97, 1, 0, 1, 0};
             exchange.getResponseHeaders().add("Content-Type", "image/gif");
             exchange.sendResponseHeaders(200, emptyGif.length);
-            exchange.getResponseBody().write(emptyGif);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(emptyGif);
+            }
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         Path tempDir = Files.createTempDirectory("sentinelx-qa-ui");
         try {

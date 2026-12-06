@@ -4,9 +4,42 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+
+_SAFE_SUBPROCESS_ENV_KEYS = (
+    "PATH",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "TMPDIR",
+    "HOME",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "LANG",
+    "LC_ALL",
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+)
+
+
+def safe_subprocess_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Builds a minimal scrubbed environment excluding host DB/JWT/LLM secrets."""
+    cleaned: dict[str, str] = {}
+    for key in _SAFE_SUBPROCESS_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            cleaned[key] = val
+    if extra:
+        cleaned.update(extra)
+    return cleaned
 
 SKIP_DIRS = frozenset(
     {
@@ -48,21 +81,25 @@ class NormalizedFinding:
     fixed_version: str | None = None
     code_snippet: str | None = None
     remediation: str | None = None
+    endpoint_url: str | None = None
+    http_method: str | None = None
+    evidence: str | None = None
     category: str = "SECURITY_TESTING"
     fingerprint: str = ""
 
     def with_fingerprint(self) -> NormalizedFinding:
         if self.fingerprint:
             return self
-        seed = "|".join(
-            [
-                self.scanner,
-                self.rule_id,
-                self.file_path or "",
-                str(self.line_number or 0),
-                self.package_purl or "",
-            ]
-        )
+        parts = [
+            self.scanner,
+            self.rule_id,
+            self.file_path or "",
+            str(self.line_number or 0),
+            self.package_purl or "",
+        ]
+        if self.endpoint_url or self.http_method:
+            parts.extend([self.http_method or "", self.endpoint_url or ""])
+        seed = "|".join(parts)
         digest = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:40]
         return NormalizedFinding(
             scanner=self.scanner,
@@ -80,6 +117,9 @@ class NormalizedFinding:
             fixed_version=self.fixed_version,
             code_snippet=self.code_snippet,
             remediation=self.remediation,
+            endpoint_url=self.endpoint_url,
+            http_method=self.http_method,
+            evidence=self.evidence,
             category=self.category,
             fingerprint=f"{self.scanner.lower()}:{digest}",
         )
@@ -118,6 +158,10 @@ class ScannerExecutionResult:
     raw_payload: dict[str, object] = field(default_factory=dict)
     payload_sha256: str = ""
     error: str | None = None
+    fallback_used: bool = False
+    fallback_reason: str | None = None
+    advisory_db_version: str | None = None
+    advisory_db_updated_at: str | None = None
 
     def finalized(self) -> ScannerExecutionResult:
         seen: set[str] = set()
@@ -134,6 +178,14 @@ class ScannerExecutionResult:
             if "findings_count" in payload:
                 payload["findings_count"] = len(unique_findings)
 
+        payload.setdefault("fallback_used", self.fallback_used)
+        if self.fallback_reason:
+            payload.setdefault("fallback_reason", self.fallback_reason)
+        if self.advisory_db_version:
+            payload.setdefault("advisory_db_version", self.advisory_db_version)
+        if self.advisory_db_updated_at:
+            payload.setdefault("advisory_db_updated_at", self.advisory_db_updated_at)
+
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         digest = self.payload_sha256 or hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return ScannerExecutionResult(
@@ -148,6 +200,10 @@ class ScannerExecutionResult:
             raw_payload=payload,
             payload_sha256=digest,
             error=self.error,
+            fallback_used=self.fallback_used,
+            fallback_reason=self.fallback_reason,
+            advisory_db_version=self.advisory_db_version,
+            advisory_db_updated_at=self.advisory_db_updated_at,
         )
 
 
@@ -167,15 +223,50 @@ def sanitize_snippet(line: str, max_len: int = 180) -> str:
     return trimmed[:max_len] + "..."
 
 
+_BEARER_PATTERN = re.compile(r"(Bearer\s+)([A-Za-z0-9._\-+/=]{8,})", re.IGNORECASE)
+_API_KEY_PATTERN = re.compile(r"\b(sx_live_[A-Za-z0-9_\-]{6,})\b")
+_QUERY_SECRET_PATTERN = re.compile(
+    r"([?&](?:token|access_token|api_key|apikey|secret|password|auth)=)([^&\s'\"]+)",
+    re.IGNORECASE,
+)
+
+
+_JSON_SECRET_PATTERN = re.compile(
+    r'(["\']?(?:password|passwordHash|password_hash|secret|api_key|apikey|token|access_token)'
+    r'["\']?\s*[:=]\s*["\'])([^"\']{4,})(["\'])',
+    re.IGNORECASE,
+)
+
+
+def redact_url_credentials(url: str) -> str:
+    """Masks sensitive query parameter values inside URLs before telemetry storage."""
+    return _QUERY_SECRET_PATTERN.sub(lambda m: f"{m.group(1)}[REDACTED]", url)
+
+
+def redact_sensitive_text(text: str, max_len: int = 360) -> str:
+    """Masks bearer tokens, API keys, and query/JSON secrets in evidence before storage."""
+    masked = _BEARER_PATTERN.sub(lambda m: f"{m.group(1)}{redact_secret(m.group(2))}", text)
+    masked = _API_KEY_PATTERN.sub(lambda m: redact_secret(m.group(1)), masked)
+    masked = _QUERY_SECRET_PATTERN.sub(lambda m: f"{m.group(1)}[REDACTED]", masked)
+    masked = _JSON_SECRET_PATTERN.sub(
+        lambda m: f"{m.group(1)}{redact_secret(m.group(2))}{m.group(3)}", masked
+    )
+    return sanitize_snippet(masked, max_len=max_len)
+
+
 def iter_repository_files(
     repo_root: Path,
     *,
     allowed_suffixes: set[str] | None = None,
     exact_names: set[str] | None = None,
+    max_files: int | None = None,
 ) -> Iterator[tuple[Path, str]]:
     """Safely iterates regular non-binary files inside repo_root without escaping via symlinks."""
     resolved_root = repo_root.resolve()
+    yielded = 0
     for path in sorted(resolved_root.rglob("*")):
+        if max_files is not None and yielded >= max_files:
+            break
         if path.is_symlink():
             continue
         rel_parts = path.relative_to(resolved_root).parts
@@ -198,4 +289,5 @@ def iter_repository_files(
             continue
         if b"\x00" in raw_bytes:
             continue
+        yielded += 1
         yield path, path.relative_to(resolved_root).as_posix()

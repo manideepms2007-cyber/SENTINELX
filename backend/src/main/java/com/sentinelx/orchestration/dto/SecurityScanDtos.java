@@ -24,6 +24,15 @@ public final class SecurityScanDtos {
             List<String> scanners) {
     }
 
+    public record ExecuteDastScanRequest(
+            @Pattern(
+                    regexp = "^(SAFE|STANDARD|PASSIVE)$",
+                    message = "profile must be SAFE, STANDARD, or PASSIVE")
+            String profile,
+            List<String> scanners,
+            List<String> apiEndpoints) {
+    }
+
     public record UpdateVulnerabilityStatusRequest(
             @NotBlank
             @Pattern(
@@ -71,6 +80,9 @@ public final class SecurityScanDtos {
             String packagePurl,
             String fixedVersion,
             String codeSnippet,
+            String endpointUrl,
+            String httpMethod,
+            String evidence,
             String remediation,
             boolean humanVerified,
             Instant detectedAt,
@@ -84,6 +96,8 @@ public final class SecurityScanDtos {
             long sastCount,
             long scaCount,
             long secretsCount,
+            long dastCount,
+            long apiSecurityCount,
             int totalDependencies) {
     }
 

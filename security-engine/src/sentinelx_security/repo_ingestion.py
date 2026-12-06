@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from sentinelx_security.scanners.models import safe_subprocess_env
 from sentinelx_security.scope_guard import AllowlistGuard, ScopeViolationError
 
 
@@ -75,7 +76,7 @@ class IngestedRepository:
             result = guard.assert_authorized(cleaned)
             host = result.host or host
         else:
-            guard = AllowlistGuard({host} if host else set())
+            guard = AllowlistGuard()
             result = guard.assert_authorized(cleaned)
             host = result.host or host
 
@@ -87,8 +88,13 @@ class IngestedRepository:
         self._temp_dir = temp_base
         dest = temp_base / "checkout"
 
-        env = os.environ.copy()
-        env["GIT_TERMINAL_PROMPT"] = "0"
+        env = safe_subprocess_env(
+            {
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+                "GIT_CONFIG_NOSYSTEM": "1",
+            }
+        )
         cmd = [
             git_bin,
             "clone",
@@ -97,6 +103,10 @@ class IngestedRepository:
             "--no-local",
             "--config",
             "core.symlinks=false",
+            "--config",
+            "protocol.file.allow=never",
+            "--config",
+            "http.followRedirects=false",
             "--",
             cleaned,
             str(dest),

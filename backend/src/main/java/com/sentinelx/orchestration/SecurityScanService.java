@@ -5,9 +5,11 @@ import com.sentinelx.authentication.SentinelUserPrincipal;
 import com.sentinelx.authentication.TenantAccessService;
 import com.sentinelx.common.ResourceNotFoundException;
 import com.sentinelx.common.ScopeViolationException;
+import com.sentinelx.orchestration.SecurityEngineClient.BlackBoxWorkerResponse;
 import com.sentinelx.orchestration.SecurityEngineClient.ScannerRunOutput;
 import com.sentinelx.orchestration.SecurityEngineClient.WhiteBoxWorkerResponse;
 import com.sentinelx.orchestration.SecurityEngineClient.WorkerFinding;
+import com.sentinelx.orchestration.dto.SecurityScanDtos.ExecuteDastScanRequest;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ExecuteSecurityScanRequest;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ScanSummary;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ScannerRawEvidenceResponse;
@@ -33,6 +35,7 @@ import com.sentinelx.persistence.repository.UserRepository;
 import com.sentinelx.persistence.repository.VulnerabilityRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -116,64 +119,13 @@ public class SecurityScanService {
             ExecuteSecurityScanRequest request,
             SentinelUserPrincipal principal,
             String ipAddress) {
-        String profile = (request != null && request.profile() != null && !request.profile().isBlank())
-                ? request.profile().trim().toUpperCase(Locale.ROOT)
-                : "SAFE";
+        String profile = normalizeProfile(request != null ? request.profile() : null);
         List<String> requestedScanners = request != null && request.scanners() != null
                 ? request.scanners()
                 : List.of();
 
-        ScanPrepSnapshot snapshot = Objects.requireNonNull(transactionTemplate.execute(status -> {
-            AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
-            ProjectEntity project = assessment.getProject();
-            tenantAccessService.requireProjectAssess(project, principal);
-            AssetEntity asset = assessment.getAsset();
-            UserEntity actor = userRepository.findById(principal.getUserId())
-                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-
-            if (!asset.isAuthorized() || asset.getAuthorizationRef() == null
-                    || asset.getAuthorizationRef().isBlank()) {
-                auditService.recordGuaranteed(
-                        actor, actor.getUsername(), "SECURITY_SCAN_BLOCKED", "ASSESSMENT",
-                        assessment.getAssessmentKey(), "DENIED", ipAddress,
-                        Map.of("reason", "ASSET_NOT_AUTHORIZED"));
-                throw new ScopeViolationException(
-                        "Target asset '" + asset.getName() + "' is not authorized for security scanning");
-            }
-            if ("BLACK_BOX".equals(assessment.getMode())) {
-                throw new IllegalArgumentException(
-                        "White-box SAST/SCA scanning requires WHITE_BOX or FULL assessment mode");
-            }
-            String repoUrl = asset.getRepositoryUrl();
-            if (repoUrl == null || repoUrl.isBlank()) {
-                throw new IllegalArgumentException(
-                        "White-box SAST/SCA scanning requires repositoryUrl on target asset #" + asset.getId());
-            }
-            targetScopeService.validateCandidateTarget(repoUrl, "REPOSITORY");
-
-            assessment.setStatus("RUNNING");
-            if (assessment.getStartedAt() == null) {
-                assessment.setStartedAt(Instant.now());
-            }
-            assessmentRepository.saveAndFlush(assessment);
-
-            List<String> authorizedTargets = new ArrayList<>();
-            authorizedTargets.add(asset.getBaseUrlOrHost());
-            authorizedTargets.add(repoUrl);
-
-            return new ScanPrepSnapshot(
-                    assessment.getId(),
-                    assessment.getAssessmentKey(),
-                    project.getId(),
-                    project.getProjectKey(),
-                    project.getName(),
-                    asset.getId(),
-                    asset.getBaseUrlOrHost(),
-                    repoUrl,
-                    List.copyOf(authorizedTargets),
-                    List.copyOf(assessment.getCategoriesJson()),
-                    assessment.getMode());
-        }));
+        ScanPrepSnapshot snapshot = prepareScanSnapshot(
+                assessmentKey, false, List.of(), principal, ipAddress);
 
         redisStateService.setAssessmentState(
                 snapshot.assessmentKey(),
@@ -193,10 +145,194 @@ public class SecurityScanService {
                     requestedScanners,
                     profile);
         } catch (RuntimeException ex) {
-            recordWorkerFailure(snapshot, principal, ipAddress, ex.getMessage());
+            recordWorkerFailure(snapshot, principal, ipAddress, false, ex.getMessage());
             throw ex;
         }
 
+        List<ScannerRunOutput> runs = workerResponse.scannerResults() != null
+                ? workerResponse.scannerResults()
+                : List.of();
+        return persistScanBatchAndSync(
+                snapshot,
+                principal,
+                ipAddress,
+                profile,
+                false,
+                nonBlank(workerResponse.targetHost(), "repository"),
+                workerResponse.totalDependencies(),
+                workerResponse.totalFindings(),
+                runs,
+                scanStartedAt);
+    }
+
+    /**
+     * Validates target scope & endpoints, dispatches Phase 6 black-box DAST/API scans, and persists results.
+     */
+    public SecurityScanResultResponse executeDastScan(
+            String assessmentKey,
+            ExecuteDastScanRequest request,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        String profile = normalizeProfile(request != null ? request.profile() : null);
+        List<String> requestedScanners = request != null && request.scanners() != null
+                ? request.scanners()
+                : List.of();
+        List<String> rawApiEndpoints = request != null && request.apiEndpoints() != null
+                ? request.apiEndpoints()
+                : List.of();
+
+        ScanPrepSnapshot snapshot = prepareScanSnapshot(
+                assessmentKey, true, rawApiEndpoints, principal, ipAddress);
+
+        redisStateService.setAssessmentState(
+                snapshot.assessmentKey(),
+                "RUNNING",
+                snapshot.mode(),
+                snapshot.categories().size(),
+                snapshot.projectKey());
+
+        Instant scanStartedAt = Instant.now();
+        BlackBoxWorkerResponse workerResponse;
+        try {
+            workerResponse = securityEngineClient.executeBlackBoxScan(
+                    snapshot.baseUrlOrHost(),
+                    snapshot.projectKey(),
+                    snapshot.authorizedTargets(),
+                    snapshot.categories(),
+                    requestedScanners,
+                    profile,
+                    snapshot.apiEndpoints());
+        } catch (RuntimeException ex) {
+            recordWorkerFailure(snapshot, principal, ipAddress, true, ex.getMessage());
+            throw ex;
+        }
+
+        List<ScannerRunOutput> runs = workerResponse.scannerResults() != null
+                ? workerResponse.scannerResults()
+                : List.of();
+        return persistScanBatchAndSync(
+                snapshot,
+                principal,
+                ipAddress,
+                profile,
+                true,
+                nonBlank(workerResponse.targetHost(), "localhost"),
+                0,
+                workerResponse.totalFindings(),
+                runs,
+                scanStartedAt);
+    }
+
+    private ScanPrepSnapshot prepareScanSnapshot(
+            String assessmentKey,
+            boolean blackBoxMode,
+            List<String> rawApiEndpoints,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        return Objects.requireNonNull(transactionTemplate.execute(status -> {
+            AssessmentEntity assessment = findAssessmentOrThrow(assessmentKey);
+            ProjectEntity project = assessment.getProject();
+            tenantAccessService.requireProjectAssess(project, principal);
+            AssetEntity asset = assessment.getAsset();
+            UserEntity actor = userRepository.findById(principal.getUserId())
+                    .orElseThrow(() -> new ResourceNotFoundException("User not found"));
+
+            if (!asset.isAuthorized() || asset.getAuthorizationRef() == null
+                    || asset.getAuthorizationRef().isBlank()) {
+                auditService.recordGuaranteed(
+                        actor, actor.getUsername(),
+                        blackBoxMode ? "DAST_SCAN_BLOCKED" : "SECURITY_SCAN_BLOCKED",
+                        "ASSESSMENT", assessment.getAssessmentKey(), "DENIED", ipAddress,
+                        Map.of("reason", "ASSET_NOT_AUTHORIZED"));
+                throw new ScopeViolationException(
+                        "Target asset '" + asset.getName() + "' is not authorized for security scanning");
+            }
+
+            List<String> validatedEndpoints = List.of();
+            if (blackBoxMode) {
+                if ("WHITE_BOX".equals(assessment.getMode())) {
+                    throw new IllegalArgumentException(
+                            "Black-box DAST/API scanning requires BLACK_BOX or FULL assessment mode");
+                }
+                targetScopeService.assertAuthorized(
+                        asset.getBaseUrlOrHost(), project.getProjectKey(), principal, ipAddress);
+                validatedEndpoints = resolveAndAuthorizeEndpoints(
+                        asset.getBaseUrlOrHost(), rawApiEndpoints, project.getProjectKey(), principal, ipAddress);
+            } else {
+                if ("BLACK_BOX".equals(assessment.getMode())) {
+                    throw new IllegalArgumentException(
+                            "White-box SAST/SCA scanning requires WHITE_BOX or FULL assessment mode");
+                }
+                String repoUrl = asset.getRepositoryUrl();
+                if (repoUrl == null || repoUrl.isBlank()) {
+                    throw new IllegalArgumentException(
+                            "White-box SAST/SCA scanning requires repositoryUrl on target asset #" + asset.getId());
+                }
+                targetScopeService.validateCandidateTarget(repoUrl, "REPOSITORY");
+            }
+
+            assessment.setStatus("RUNNING");
+            if (assessment.getStartedAt() == null) {
+                assessment.setStartedAt(Instant.now());
+            }
+            assessmentRepository.saveAndFlush(assessment);
+
+            List<String> authorizedTargets = new ArrayList<>();
+            authorizedTargets.add(asset.getBaseUrlOrHost());
+            if (asset.getRepositoryUrl() != null && !asset.getRepositoryUrl().isBlank()) {
+                authorizedTargets.add(asset.getRepositoryUrl());
+            }
+
+            return new ScanPrepSnapshot(
+                    assessment.getId(),
+                    assessment.getAssessmentKey(),
+                    project.getId(),
+                    project.getProjectKey(),
+                    project.getName(),
+                    asset.getId(),
+                    asset.getBaseUrlOrHost(),
+                    nonBlank(asset.getRepositoryUrl(), ""),
+                    List.copyOf(authorizedTargets),
+                    validatedEndpoints,
+                    List.copyOf(assessment.getCategoriesJson()),
+                    assessment.getMode());
+        }));
+    }
+
+    private List<String> resolveAndAuthorizeEndpoints(
+            String baseUrlOrHost,
+            List<String> rawEndpoints,
+            String projectKey,
+            SentinelUserPrincipal principal,
+            String ipAddress) {
+        if (rawEndpoints == null || rawEndpoints.isEmpty()) {
+            return List.of();
+        }
+        String normalizedBase = baseUrlOrHost.contains("://") ? baseUrlOrHost : "http://" + baseUrlOrHost;
+        URI baseUri = URI.create(normalizedBase);
+        List<String> resolved = new ArrayList<>();
+        for (String item : rawEndpoints) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            String candidate = baseUri.resolve(item.trim()).toString();
+            targetScopeService.assertAuthorized(candidate, projectKey, principal, ipAddress);
+            resolved.add(candidate);
+        }
+        return List.copyOf(resolved);
+    }
+
+    private SecurityScanResultResponse persistScanBatchAndSync(
+            ScanPrepSnapshot snapshot,
+            SentinelUserPrincipal principal,
+            String ipAddress,
+            String profile,
+            boolean blackBoxMode,
+            String targetHost,
+            int totalDependencies,
+            int totalFindings,
+            List<ScannerRunOutput> runs,
+            Instant scanStartedAt) {
         Instant scanCompletedAt = Instant.now();
         List<GraphSyncItem> graphItems = new ArrayList<>();
 
@@ -207,19 +343,41 @@ public class SecurityScanService {
             UserEntity actor = userRepository.findById(principal.getUserId())
                     .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
-            long sastCount = 0L;
-            long scaCount = 0L;
-            long secretsCount = 0L;
+            Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
+            long sastCount = numberOrZero(summary.get("sastFindings"));
+            long scaCount = numberOrZero(summary.get("scaFindings"));
+            long secretsCount = numberOrZero(summary.get("secretsFindings"));
+            long dastCount = numberOrZero(summary.get("dastFindings"));
+            long apiSecCount = numberOrZero(summary.get("apiSecurityFindings"));
+            int effectiveDeps = blackBoxMode
+                    ? (int) numberOrZero(summary.get("totalDependencies"))
+                    : totalDependencies;
+
+            if (blackBoxMode) {
+                dastCount = 0L;
+                apiSecCount = 0L;
+            } else {
+                sastCount = 0L;
+                scaCount = 0L;
+                secretsCount = 0L;
+            }
+
             List<String> executedScanners = new ArrayList<>();
-
-            List<ScannerRunOutput> runs = workerResponse.scannerResults() != null
-                    ? workerResponse.scannerResults()
-                    : List.of();
-
+            List<String> failedScanners = new ArrayList<>();
+            List<String> fallbackScanners = new ArrayList<>();
+            List<String> evidenceWarnings = new ArrayList<>();
             for (ScannerRunOutput run : runs) {
                 String scanner = normalizeScanner(run.scanner());
-                String scanType = "TRIVY".equals(scanner) ? "SCA" : "SAST";
+                String scanType = resolveScanType(scanner);
+                boolean runFailed = run.exitCode() != 0 || (run.error() != null && !run.error().isBlank());
+                String scanStatus = runFailed ? "FAILED" : "COMPLETED";
                 executedScanners.add(scanner);
+                if (runFailed) {
+                    failedScanners.add(scanner);
+                }
+                if (Boolean.TRUE.equals(run.fallbackUsed())) {
+                    fallbackScanners.add(scanner);
+                }
 
                 ScanEntity scan = new ScanEntity();
                 scan.setProject(project);
@@ -228,17 +386,19 @@ public class SecurityScanService {
                 scan.setScanType(scanType);
                 scan.setScannerName(scanner);
                 scan.setProfile(profile);
-                scan.setStatus("COMPLETED");
+                scan.setStatus(scanStatus);
                 scan.setTriggeredBy(actor);
                 scan.setStartedAt(scanStartedAt);
                 scan.setCompletedAt(scanCompletedAt);
                 scan = scanRepository.saveAndFlush(scan);
 
                 String mongoId = persistMongoEvidence(
-                        scan, project.getId(), asset.getId(), workerResponse.targetHost(), profile, run);
+                        scan, project.getId(), asset.getId(), targetHost, profile, run);
                 if (mongoId != null) {
                     scan.setRawEvidenceDocId(mongoId);
                     scanRepository.saveAndFlush(scan);
+                } else {
+                    evidenceWarnings.add(scanner + ": MongoDB raw evidence unavailable");
                 }
 
                 List<WorkerFinding> findings = run.findings() != null ? run.findings() : List.of();
@@ -246,12 +406,12 @@ public class SecurityScanService {
                 for (WorkerFinding f : findings) {
                     VulnerabilityEntity savedVuln = upsertVulnerability(project, asset, scan, scanner, f);
                     if (seenRunFingerprints.add(savedVuln.getFingerprint())) {
-                        if ("GITLEAKS".equals(scanner)) {
-                            secretsCount++;
-                        } else if ("TRIVY".equals(scanner)) {
-                            scaCount++;
-                        } else {
-                            sastCount++;
+                        switch (scanner) {
+                            case "OWASP_ZAP" -> dastCount++;
+                            case "API_SECURITY" -> apiSecCount++;
+                            case "GITLEAKS" -> secretsCount++;
+                            case "TRIVY" -> scaCount++;
+                            default -> sastCount++;
                         }
                         graphItems.add(new GraphSyncItem(
                                 savedVuln.getFingerprint(),
@@ -262,30 +422,48 @@ public class SecurityScanService {
                 }
                 redisStateService.setScanState(
                         String.valueOf(scan.getId()),
-                        "COMPLETED",
-                        100,
+                        scanStatus,
+                        runFailed ? 0 : 100,
                         scanner,
-                        nonBlank(workerResponse.targetHost(), "repository"));
+                        targetHost);
             }
 
-            Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
-            summary.put("scannersExecuted", executedScanners);
-            summary.put("sastFindings", sastCount);
-            summary.put("scaFindings", scaCount);
-            summary.put("secretsFindings", secretsCount);
-            summary.put("totalDependencies", workerResponse.totalDependencies());
-            summary.put("securityStatus", "COMPLETED");
-            summary.put("securityExecutedAt", scanCompletedAt.toString());
+            boolean allRunsFailed = !executedScanners.isEmpty() && failedScanners.size() == executedScanners.size();
+            String phaseStatus = allRunsFailed ? "FAILED" : "COMPLETED";
+            if (!fallbackScanners.isEmpty()) {
+                summary.put("fallbackScanners", fallbackScanners);
+            }
+            if (!failedScanners.isEmpty()) {
+                summary.put("failedScanners", failedScanners);
+            }
+            if (!evidenceWarnings.isEmpty()) {
+                summary.put("evidenceWarnings", evidenceWarnings);
+            }
+            if (blackBoxMode) {
+                summary.put("dastScannersExecuted", executedScanners);
+                summary.put("dastFindings", dastCount);
+                summary.put("apiSecurityFindings", apiSecCount);
+                summary.put("dastStatus", phaseStatus);
+                summary.put("dastExecutedAt", scanCompletedAt.toString());
+            } else {
+                summary.put("scannersExecuted", executedScanners);
+                summary.put("sastFindings", sastCount);
+                summary.put("scaFindings", scaCount);
+                summary.put("secretsFindings", secretsCount);
+                summary.put("totalDependencies", effectiveDeps);
+                summary.put("securityStatus", phaseStatus);
+                summary.put("securityExecutedAt", scanCompletedAt.toString());
+            }
 
             assessment.setSummaryJson(summary);
-            assessment.setStatus("COMPLETED");
+            assessment.setStatus(phaseStatus);
             assessment.setCompletedAt(scanCompletedAt);
             AssessmentEntity savedAssessment = assessmentRepository.saveAndFlush(assessment);
 
             auditService.record(
                     actor,
                     actor.getUsername(),
-                    "SECURITY_SCAN_COMPLETED",
+                    blackBoxMode ? "DAST_SCAN_COMPLETED" : "SECURITY_SCAN_COMPLETED",
                     "ASSESSMENT",
                     savedAssessment.getAssessmentKey(),
                     "SUCCESS",
@@ -293,10 +471,10 @@ public class SecurityScanService {
                     Map.of(
                             "projectKey", project.getProjectKey(),
                             "scanners", executedScanners,
-                            "totalFindings", workerResponse.totalFindings()));
+                            "totalFindings", totalFindings));
 
-            return buildSecurityResult(savedAssessment, sastCount, scaCount, secretsCount,
-                    workerResponse.totalDependencies());
+            return buildSecurityResult(
+                    savedAssessment, sastCount, scaCount, secretsCount, dastCount, apiSecCount, effectiveDeps);
         }));
 
         redisStateService.setAssessmentState(
@@ -319,8 +497,10 @@ public class SecurityScanService {
         long sast = numberOrZero(summary.get("sastFindings"));
         long sca = numberOrZero(summary.get("scaFindings"));
         long secrets = numberOrZero(summary.get("secretsFindings"));
+        long dast = numberOrZero(summary.get("dastFindings"));
+        long apiSec = numberOrZero(summary.get("apiSecurityFindings"));
         int deps = (int) numberOrZero(summary.get("totalDependencies"));
-        return buildSecurityResult(assessment, sast, sca, secrets, deps);
+        return buildSecurityResult(assessment, sast, sca, secrets, dast, apiSec, deps);
     }
 
     @Transactional(readOnly = true)
@@ -399,14 +579,17 @@ public class SecurityScanService {
             ScanPrepSnapshot snapshot,
             SentinelUserPrincipal principal,
             String ipAddress,
+            boolean blackBoxMode,
             String errorMessage) {
         transactionTemplate.executeWithoutResult(status -> {
             AssessmentEntity assessment = assessmentRepository.findById(snapshot.assessmentId()).orElse(null);
             UserEntity actor = userRepository.findById(principal.getUserId()).orElse(null);
             if (assessment != null) {
                 Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
-                summary.put("securityStatus", "FAILED");
-                summary.put("securityError", truncate(nonBlank(errorMessage, "Security worker error"), 300));
+                summary.put(blackBoxMode ? "dastStatus" : "securityStatus", "FAILED");
+                summary.put(
+                        blackBoxMode ? "dastError" : "securityError",
+                        truncate(nonBlank(errorMessage, "Security worker error"), 300));
                 assessment.setSummaryJson(summary);
                 assessment.setStatus("FAILED");
                 assessment.setCompletedAt(Instant.now());
@@ -415,7 +598,7 @@ public class SecurityScanService {
             auditService.recordGuaranteed(
                     actor,
                     principal.getUsername(),
-                    "SECURITY_SCAN_FAILED",
+                    blackBoxMode ? "DAST_SCAN_FAILED" : "SECURITY_SCAN_FAILED",
                     "ASSESSMENT",
                     snapshot.assessmentKey(),
                     "FAILURE",
@@ -463,7 +646,8 @@ public class SecurityScanService {
             scanMetadataRepository.save(meta);
             return saved.getId();
         } catch (RuntimeException ex) {
-            log.warn("MongoDB evidence persistence skipped for scan {}: {}", scan.getId(), ex.getMessage());
+            log.error("MongoDB evidence persistence failed for scan {} ({}): {}",
+                    scan.getId(), scan.getScannerName(), ex.getMessage());
             return null;
         }
     }
@@ -503,6 +687,9 @@ public class SecurityScanService {
         vuln.setPackagePurl(finding.packagePurl() != null ? truncate(finding.packagePurl(), 255) : null);
         vuln.setFixedVersion(finding.fixedVersion() != null ? truncate(finding.fixedVersion(), 64) : null);
         vuln.setCodeSnippet(finding.codeSnippet());
+        vuln.setEndpointUrl(finding.endpointUrl() != null ? truncate(finding.endpointUrl(), 512) : null);
+        vuln.setHttpMethod(finding.httpMethod() != null ? truncate(finding.httpMethod(), 16) : null);
+        vuln.setEvidence(finding.evidence());
         vuln.setRemediation(finding.remediation());
         if ("RESOLVED".equals(vuln.getStatus())) {
             vuln.setStatus("OPEN");
@@ -532,6 +719,8 @@ public class SecurityScanService {
             long sastCount,
             long scaCount,
             long secretsCount,
+            long dastCount,
+            long apiSecurityCount,
             int totalDependencies) {
         List<ScanEntity> scanEntities = scanRepository.findByAssessmentIdOrderByCreatedAtDesc(assessment.getId());
         Set<Long> scanIds = scanEntities.stream().map(ScanEntity::getId).collect(java.util.stream.Collectors.toSet());
@@ -553,6 +742,8 @@ public class SecurityScanService {
                 sastCount,
                 scaCount,
                 secretsCount,
+                dastCount,
+                apiSecurityCount,
                 totalDependencies);
     }
 
@@ -610,6 +801,9 @@ public class SecurityScanService {
                 v.getPackagePurl(),
                 v.getFixedVersion(),
                 v.getCodeSnippet(),
+                v.getEndpointUrl(),
+                v.getHttpMethod(),
+                v.getEvidence(),
                 v.getRemediation(),
                 v.isHumanVerified(),
                 v.getDetectedAt(),
@@ -622,9 +816,24 @@ public class SecurityScanService {
         }
         String norm = scanner.trim().toUpperCase(Locale.ROOT);
         return switch (norm) {
-            case "TRIVY", "GITLEAKS", "SEMGREP", "OWASP_ZAP", "NMAP", "REST_ASSURED" -> norm;
+            case "TRIVY", "GITLEAKS", "SEMGREP", "OWASP_ZAP", "API_SECURITY", "NMAP", "REST_ASSURED" -> norm;
             default -> "SEMGREP";
         };
+    }
+
+    private static String resolveScanType(String scanner) {
+        return switch (scanner) {
+            case "OWASP_ZAP" -> "VULNERABILITY";
+            case "API_SECURITY" -> "API_SECURITY";
+            case "TRIVY" -> "SCA";
+            default -> "SAST";
+        };
+    }
+
+    private static String normalizeProfile(String profile) {
+        return (profile != null && !profile.isBlank())
+                ? profile.trim().toUpperCase(Locale.ROOT)
+                : "SAFE";
     }
 
     private static String normalizeSeverity(String severity) {
@@ -667,6 +876,7 @@ public class SecurityScanService {
             String baseUrlOrHost,
             String repositoryUrl,
             List<String> authorizedTargets,
+            List<String> apiEndpoints,
             List<String> categories,
             String mode) {
     }

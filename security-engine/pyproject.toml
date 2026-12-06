@@ -12,6 +12,7 @@ dependencies = [
     "pymongo>=4.10.0",
     "redis>=5.2.0",
     "neo4j>=5.27.0",
+    "sentinelx-ai-engine",
 ]
 
 [build-system]

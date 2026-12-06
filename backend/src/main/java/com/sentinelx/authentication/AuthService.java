@@ -89,15 +89,21 @@ public class AuthService {
         this.tenantAccessService = tenantAccessService;
     }
 
+    private static final Object BOOTSTRAP_ADMIN_LOCK = new Object();
+
     @Transactional
     public AuthResponse register(RegisterRequest request, String ipAddress) {
-        RoleType assignedRole = userRepository.count() == 0 ? RoleType.ADMINISTRATOR : RoleType.VIEWER;
-        UserEntity saved = createUserAccount(
-                request.username(),
-                request.email(),
-                request.password(),
-                request.fullName(),
-                assignedRole);
+        UserEntity saved;
+        RoleType assignedRole;
+        synchronized (BOOTSTRAP_ADMIN_LOCK) {
+            assignedRole = userRepository.count() == 0 ? RoleType.ADMINISTRATOR : RoleType.VIEWER;
+            saved = createUserAccount(
+                    request.username(),
+                    request.email(),
+                    request.password(),
+                    request.fullName(),
+                    assignedRole);
+        }
         if (tenantAccessService != null) {
             tenantAccessService.ensurePersonalOrganization(saved);
         }
@@ -214,6 +220,11 @@ public class AuthService {
         if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
             refreshTokenRepository.findByTokenHash(jwtTokenService.sha256Hex(rawRefreshToken.trim()))
                     .ifPresent(token -> {
+                        if (principal != null && token.getUser() != null
+                                && !token.getUser().getId().equals(principal.getUserId())) {
+                            throw new org.springframework.security.access.AccessDeniedException(
+                                    "Refresh token does not belong to authenticated user");
+                        }
                         if (!token.isRevoked()) {
                             token.setRevokedAt(now);
                             refreshTokenRepository.save(token);

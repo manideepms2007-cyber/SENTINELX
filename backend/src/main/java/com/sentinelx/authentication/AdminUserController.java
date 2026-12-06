@@ -78,7 +78,7 @@ public class AdminUserController {
     }
 
     @GetMapping("/audit-logs")
-    @PreAuthorize("hasAnyRole('ADMINISTRATOR', 'SECURITY_ANALYST')")
+    @PreAuthorize("hasRole('ADMINISTRATOR')")
     public ApiResponse<List<AuditLogSummary>> listAuditLogs(
             @RequestParam(required = false) String action) {
         var logs = (action != null && !action.isBlank())

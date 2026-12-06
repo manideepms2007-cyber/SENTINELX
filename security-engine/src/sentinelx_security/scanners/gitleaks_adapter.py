@@ -15,7 +15,10 @@ from sentinelx_security.scanners.models import (
     ScannerExecutionResult,
     iter_repository_files,
     redact_secret,
+    safe_subprocess_env,
 )
+
+BUILTIN_SECRET_VERSION = "2026.12.05-builtin-secrets-v2"
 
 SECRET_SUFFIXES = {
     ".py",
@@ -77,6 +80,55 @@ SECRET_RULES: tuple[SecretRule, ...] = (
         re.compile(r"\b(xox[baprs]-[0-9A-Za-z-]{10,})\b"),
     ),
     SecretRule(
+        "gitleaks.gcp-api-key",
+        "Exposed Google Cloud API Key",
+        "HIGH",
+        7.5,
+        re.compile(r"\b(AIza[0-9A-Za-z_\-]{35})\b"),
+    ),
+    SecretRule(
+        "gitleaks.llm-provider-key",
+        "Exposed OpenAI / Anthropic LLM API Key",
+        "CRITICAL",
+        9.1,
+        re.compile(r"\b(sk-(?:proj|ant)-[0-9A-Za-z_\-]{20,})\b"),
+    ),
+    SecretRule(
+        "gitleaks.db-connection-credentials",
+        "Database URI With Embedded Credentials",
+        "HIGH",
+        7.9,
+        re.compile(r"\b(?:postgres(?:ql)?|mongodb(?:\+srv)?|redis|mysql)://[^\s:@'\"]+:([^\s@'\"]{6,})@"),
+    ),
+    SecretRule(
+        "gitleaks.azure-storage-connection",
+        "Exposed Azure Storage Connection Key",
+        "CRITICAL",
+        9.0,
+        re.compile(r"DefaultEndpointsProtocol=https?;[^;\s]+;AccountKey=([A-Za-z0-9+/=]{20,})"),
+    ),
+    SecretRule(
+        "gitleaks.huggingface-token",
+        "Exposed Hugging Face Access Token",
+        "HIGH",
+        7.6,
+        re.compile(r"\b(hf_[A-Za-z0-9]{24,})\b"),
+    ),
+    SecretRule(
+        "gitleaks.sendgrid-api-key",
+        "Exposed SendGrid API Key",
+        "CRITICAL",
+        8.6,
+        re.compile(r"\b(SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,})\b"),
+    ),
+    SecretRule(
+        "gitleaks.hardcoded-bearer-jwt",
+        "Hardcoded Bearer JWT Credential in Source",
+        "HIGH",
+        7.5,
+        re.compile(r"\bBearer\s+(eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b"),
+    ),
+    SecretRule(
         "gitleaks.private-key-header",
         "Committed Private Cryptographic Key Material",
         "CRITICAL",
@@ -106,7 +158,14 @@ def _run_cli(gitleaks_bin: str, repo_dir: Path, start: float) -> ScannerExecutio
         "0",
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        proc = subprocess.run(
+            cmd,
+            env=safe_subprocess_env(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:
@@ -151,23 +210,43 @@ def _run_cli(gitleaks_bin: str, repo_dir: Path, start: float) -> ScannerExecutio
         files_scanned=0,
         findings=findings,
         raw_payload={"mode": "CLI", "results": [f.to_dict() for f in findings]},
+        fallback_used=False,
     ).finalized()
 
 
-def run_gitleaks_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutionResult:
-    """Runs Gitleaks CLI if available or built-in redacted secret scanner."""
+def run_gitleaks_scan(
+    repo_dir: Path,
+    prefer_cli: bool = True,
+    *,
+    profile: str = "SAFE",
+    max_files: int | None = None,
+) -> ScannerExecutionResult:
+    """Runs Gitleaks CLI if permitted by profile & installed, or built-in secret scanner."""
     start = time.perf_counter()
-    if prefer_cli:
+    normalized_profile = profile.strip().upper()
+    cli_allowed = prefer_cli and normalized_profile != "PASSIVE"
+    fallback_reason: str | None = None
+    if normalized_profile == "PASSIVE":
+        fallback_reason = "PASSIVE profile runs built-in local secret scanner offline"
+    elif cli_allowed:
         gitleaks_bin = shutil.which("gitleaks")
         if gitleaks_bin:
             cli_res = _run_cli(gitleaks_bin, repo_dir, start)
             if cli_res is not None:
                 return cli_res
+            fallback_reason = "Gitleaks CLI execution failed; using built-in secret scanner"
+        else:
+            fallback_reason = "Gitleaks CLI not installed; using built-in secret scanner"
+    else:
+        fallback_reason = "prefer_cli=False; using built-in secret scanner"
 
     files_scanned = 0
     findings: list[NormalizedFinding] = []
     for file_path, rel_path in iter_repository_files(
-        repo_dir, allowed_suffixes=SECRET_SUFFIXES, exact_names={".env"}
+        repo_dir,
+        allowed_suffixes=SECRET_SUFFIXES,
+        exact_names={".env"},
+        max_files=max_files,
     ):
         if file_path.name in SKIP_SECRET_FILENAMES:
             continue
@@ -217,8 +296,12 @@ def run_gitleaks_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecuti
         findings=findings,
         raw_payload={
             "mode": "BUILTIN_SECRET_SCANNER",
+            "profile": normalized_profile,
             "files_scanned": files_scanned,
             "findings_count": len(findings),
             "results": [f.to_dict() for f in findings],
         },
+        fallback_used=True,
+        fallback_reason=fallback_reason,
+        advisory_db_version=BUILTIN_SECRET_VERSION,
     ).finalized()

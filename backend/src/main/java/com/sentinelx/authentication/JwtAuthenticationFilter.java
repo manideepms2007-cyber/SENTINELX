@@ -123,9 +123,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         UserEntity owner = apiKey.getCreatedBy();
+        if (owner == null) {
+            throw new BadCredentialsException("API key has no active owner");
+        }
         assertUserActive(owner);
-        apiKey.setLastUsedAt(now);
-        apiKeyRepository.save(apiKey);
+        if (apiKey.getLastUsedAt() == null || apiKey.getLastUsedAt().isBefore(now.minusSeconds(60))) {
+            apiKey.setLastUsedAt(now);
+            apiKeyRepository.save(apiKey);
+        }
 
         RoleType ownerRole = RoleType.valueOf(owner.getRole().getName());
         Long projectId = apiKey.getProject() != null ? apiKey.getProject().getId() : null;

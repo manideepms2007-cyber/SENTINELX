@@ -48,25 +48,27 @@ SentinelX launches as a **modular monolith** backed by a specialized **Python Fa
 
 ---
 
-## Quick Start (Current Phase: Phase 5 — White-Box SAST, SCA & Secret Scanning)
+## Quick Start (Phase 5.5 Stabilized Baseline — Phases 0–6 & AI Copilot Operational)
 
 ### Prerequisites
 - **Java:** Eclipse Temurin JDK 21 LTS (`JAVA_HOME` configured)
 - **Build Tools:** Apache Maven 3.9+, Python 3.12 + `uv`, Node.js 24+ / `npm.cmd`
-- **Containers:** Docker Desktop with Docker Compose v2+
+- **Containers:** Docker Desktop / Docker Engine with Docker Compose v2+
 
 ### Verify Environment & Start Polyglot Databases
 ```powershell
+# Windows PowerShell:
 powershell -ExecutionPolicy Bypass -File .\scripts\check-env.ps1
 Copy-Item .env.example .env   # Customize ports/passwords locally if needed (never commit .env)
 powershell -ExecutionPolicy Bypass -File .\scripts\dev-up.ps1 -Profiles core,docs,graph
 powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 ```
-*(Note: `dev-up.ps1` auto-creates `.env` from `.env.example` if missing, verifies Docker Desktop, normalizes comma-separated profiles, and `.env` overrides `POSTGRES_PORT`, `REDIS_PORT`, `MONGO_PORT`, `NEO4J_*_PORT`, and `KAFKA_PORT` cleanly if default ports are occupied.)*
+Linux / macOS / CI hosts can start or stop services with `./scripts/dev-up.sh core,docs,graph` and `./scripts/dev-down.sh`.
+*(Note: `dev-up.ps1` / `dev-up.sh` auto-create `.env` from `.env.example` if missing, verify Docker availability, bind published ports strictly to `127.0.0.1`, isolate lab containers on `sentinelx-lab-net`, and customize ports cleanly via `.env`.)*
 
-### Run Services Locally (Phase 3.5 Multi-Tenant Developer Platform)
+### Run Services Locally (Multi-Tenant Control Plane + Authenticated Worker)
 1. **Backend Control Plane (`http://localhost:8080`):**
-   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, and applies Flyway migrations `V1`–`V5`.)*
+   *(Loads `.env` automatically so Spring Boot connects to custom `.env` ports such as `5433`, `6380`, `7688`, authenticates worker calls with `X-SentinelX-Worker-Token`, and applies Flyway migrations `V1`–`V7`.)*
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\run-backend.ps1
    ```
@@ -76,6 +78,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    - Tenant Governance, Self-Service Verification & Unified Assessments: `/api/v1/projects/**`, `/api/v1/projects/{key}/assets/{id}/verification-challenge|verify|authorize|revoke`, `/api/v1/projects/{key}/assessments`, `/api/v1/assessments/{key}/retest`
    - Phase 4 QA Execution, Evidence & Defects: `/api/v1/assessments/{key}/execute-qa`, `/api/v1/assessments/{key}/qa-results`, `/api/v1/assessments/{key}/screenshots/{fileName}`, `/api/v1/projects/{key}/bugs`, `/api/v1/projects/{key}/bugs/{id}/status`
    - Phase 5 White-Box SAST, SCA & Secret Scanning: `/api/v1/assessments/{key}/execute-security`, `/api/v1/assessments/{key}/security-results`, `/api/v1/projects/{key}/scans`, `/api/v1/projects/{key}/vulnerabilities`, `/api/v1/projects/{key}/vulnerabilities/{id}/status`, `/api/v1/scans/{scanId}/raw-evidence`
+   - Phase 6 Black-Box DAST & API Security Testing: `/api/v1/assessments/{key}/execute-dast`, `POST http://127.0.0.1:8000/api/v1/scans/blackbox` (`OWASP_ZAP`, `API_SECURITY`)
    - OpenAPI / Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 
 2. **Python Worker Service (`http://127.0.0.1:8000`):**
@@ -91,6 +94,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    - Health: `http://127.0.0.1:8000/health`
    - Engine Inventory: `http://127.0.0.1:8000/api/v1/engines`
    - White-Box Scan Worker: `POST http://127.0.0.1:8000/api/v1/scans/whitebox`
+   - Black-Box DAST & API Worker: `POST http://127.0.0.1:8000/api/v1/scans/blackbox`
 
 3. **Frontend Dashboard (`http://localhost:5173`):**
    *(Use `npm.cmd` in Windows PowerShell when `.ps1` script execution is restricted.)*
@@ -103,7 +107,7 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\database\backups\backup-databases.ps1 -Target all
    ```
-   See [documentation/04-database-architecture.md](documentation/04-database-architecture.md) for the full 4-engine schema, constraints, validators, and recovery playbooks, and [.antigravity/rules.md](.antigravity/rules.md) for Windows runtime recovery rules.
+   See [documentation/04-database-architecture.md](documentation/04-database-architecture.md) for the full 4-engine schema, constraints, validators, and recovery playbooks, and [AGENTS.md](AGENTS.md) for Windows runtime recovery rules.
 
 5. **Run All Automated Tests, Linters & Static Checks:**
    ```powershell
@@ -120,8 +124,9 @@ powershell -ExecutionPolicy Bypass -File .\database\init-all.ps1
 
 ---
 
-## Security Policy & License
+## Security Policy, Governance & License
+- **Capability Inventory & Roadmap:** See [PROJECT_STATUS.md](PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md), and [CHANGELOG.md](CHANGELOG.md).
 - **Security Policy:** See [SECURITY.md](SECURITY.md) — strict target allowlisting is mandatory.
-- **Contributing:** See [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Contributing & Community:** See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 - **License:** Licensed under the **MIT License** — see [LICENSE](LICENSE).
 

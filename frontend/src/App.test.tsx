@@ -20,7 +20,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     expect(await screen.findByText(/Control Plane: OFFLINE/i)).toBeInTheDocument();
   });
 
-  it('signs into SentinelX sidebar shell and orchestrates targets, assessments, retest, playground, and API keys', async () => {
+  function createEnterpriseFetchMock() {
     let currentAssets = [
       {
         id: 101,
@@ -126,7 +126,53 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      const orgMatch = url.match(/\/api\/v1\/orgs\/([^/]+)\/projects$/);
+      if (orgMatch && method === 'GET') {
+        const slug = orgMatch[1];
+        const list =
+          slug === 'ws-secadmin'
+            ? [
+                {
+                  id: 10,
+                  projectKey: 'JUICE_SHOP',
+                  organizationSlug: 'ws-secadmin',
+                  name: 'OWASP Juice Shop',
+                  description: null,
+                  environment: 'LAB',
+                  status: 'ACTIVE',
+                  ownerUsername: 'secadmin',
+                  createdAt: '2026-11-27T00:00:00Z',
+                },
+              ]
+            : ((globalThis as { __extraProjects?: Record<string, unknown[]> }).__extraProjects?.[slug] ?? []);
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: list }), { status: 200 }),
+        );
+      }
+
+      if (orgMatch && method === 'POST') {
+        const slug = orgMatch[1];
+        const parsed = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+        const createdProj = {
+          id: 99,
+          projectKey: parsed.projectKey ?? 'NEW_APP',
+          organizationSlug: slug,
+          name: parsed.name ?? 'New App',
+          description: parsed.description ?? null,
+          environment: parsed.environment ?? 'STAGING',
+          status: 'ACTIVE',
+          ownerUsername: 'secadmin',
+          createdAt: '2026-12-05T00:00:00Z',
+        };
+        const bag = ((globalThis as { __extraProjects?: Record<string, unknown[]> }).__extraProjects ??= {});
+        bag[slug] = [...(bag[slug] ?? []), createdProj];
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, data: createdProj }), { status: 201 }),
+        );
+      }
+
       if (url.endsWith('/api/v1/orgs') && method === 'GET') {
+        const extra = (globalThis as { __extraOrgs?: unknown[] }).__extraOrgs ?? [];
         return Promise.resolve(
           new Response(
             JSON.stringify({
@@ -141,6 +187,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                   callerRole: 'OWNER',
                   createdAt: '2026-11-28T00:00:00Z',
                 },
+                ...extra,
               ],
             }),
             { status: 200 },
@@ -148,27 +195,23 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
-      if (url.endsWith('/api/v1/orgs/ws-secadmin/projects')) {
+      if (url.endsWith('/api/v1/orgs') && method === 'POST') {
+        const parsed = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+        const createdOrg = {
+          id: 55,
+          slug: parsed.slug ?? 'ws-team2',
+          name: parsed.name ?? 'Team Two',
+          planTier: parsed.planTier ?? 'TEAM',
+          ownerUsername: 'secadmin',
+          callerRole: 'OWNER',
+          createdAt: '2026-12-05T00:00:00Z',
+        };
+        (globalThis as { __extraOrgs?: unknown[] }).__extraOrgs = [
+          ...((globalThis as { __extraOrgs?: unknown[] }).__extraOrgs ?? []),
+          createdOrg,
+        ];
         return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              success: true,
-              data: [
-                {
-                  id: 10,
-                  projectKey: 'JUICE_SHOP',
-                  organizationSlug: 'ws-secadmin',
-                  name: 'OWASP Juice Shop',
-                  description: null,
-                  environment: 'LAB',
-                  status: 'ACTIVE',
-                  ownerUsername: 'secadmin',
-                  createdAt: '2026-11-27T00:00:00Z',
-                },
-              ],
-            }),
-            { status: 200 },
-          ),
+          new Response(JSON.stringify({ success: true, data: createdOrg }), { status: 201 }),
         );
       }
 
@@ -354,6 +397,75 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.includes('/execute-dast') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assessment: currentAssessments[0],
+                scans: [
+                  {
+                    id: 702,
+                    projectKey: 'JUICE_SHOP',
+                    assetId: 101,
+                    assetName: 'SentinelX Demo Web',
+                    assessmentKey: 'ASM-DEMO001',
+                    scanType: 'API_SECURITY',
+                    scannerName: 'API_SECURITY',
+                    profile: 'SAFE',
+                    status: 'COMPLETED',
+                    rawEvidenceDocId: 'mongo-doc-702',
+                    triggeredByUsername: 'secadmin',
+                    startedAt: '2026-11-29T00:00:00Z',
+                    completedAt: '2026-11-29T00:00:01Z',
+                    createdAt: '2026-11-29T00:00:00Z',
+                  },
+                ],
+                vulnerabilities: [
+                  {
+                    id: 602,
+                    projectKey: 'JUICE_SHOP',
+                    assetId: 101,
+                    scanId: 702,
+                    assessmentKey: 'ASM-DEMO001',
+                    fingerprint: 'api_security:demo-002',
+                    scannerName: 'API_SECURITY',
+                    ruleId: 'api.bola.unauthenticated-object-access',
+                    title: 'BOLA / IDOR object exposure on /api/users/1',
+                    description: 'Unauthenticated object access returned user PII',
+                    cweId: 'CWE-639',
+                    owaspCategory: 'API1:2023-Broken Object Level Authorization',
+                    severity: 'HIGH',
+                    cvssScore: 7.8,
+                    status: 'OPEN',
+                    filePath: null,
+                    lineNumber: null,
+                    packagePurl: null,
+                    fixedVersion: null,
+                    codeSnippet: null,
+                    endpointUrl: 'http://localhost:3001/api/users/1',
+                    httpMethod: 'GET',
+                    evidence: '{"id":1,"email":"demo@sentinelx.local"}',
+                    remediation: 'Enforce server-side object authorization',
+                    humanVerified: false,
+                    detectedAt: '2026-11-29T00:00:01Z',
+                    updatedAt: '2026-11-29T00:00:01Z',
+                  },
+                ],
+                sastCount: 0,
+                scaCount: 0,
+                secretsCount: 0,
+                dastCount: 1,
+                apiSecurityCount: 1,
+                totalDependencies: 0,
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       if (url.includes('/execute-security') && method === 'POST') {
         return Promise.resolve(
           new Response(
@@ -410,6 +522,8 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
                 sastCount: 1,
                 scaCount: 0,
                 secretsCount: 0,
+                dastCount: 0,
+                apiSecurityCount: 0,
                 totalDependencies: 0,
               },
             }),
@@ -484,11 +598,149 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
         );
       }
 
+      if (url.endsWith('/ai/threats') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                projectKey: 'JUICE_SHOP',
+                targetUrl: 'http://localhost:3001',
+                engine: 'BUILTIN_AI_THREAT_ENGINE',
+                riskScore: 48,
+                riskLevel: 'HIGH',
+                openVulnerabilitiesCount: 1,
+                openQaBugsCount: 1,
+                severityBreakdown: { CRITICAL: 0, HIGH: 1, MEDIUM: 0, LOW: 0, INFO: 0 },
+                executiveSummary: 'Project JUICE_SHOP holds 1 High finding (AI Risk Score 48/100).',
+                attackChains: [],
+                threats: [
+                  {
+                    threatId: 'THR-01',
+                    findingId: 801,
+                    title: 'Dangerous dynamic code execution via eval()',
+                    severity: 'HIGH',
+                    cvssScore: 8.1,
+                    status: 'OPEN',
+                    cweId: 'CWE-95',
+                    owaspCategory: 'A03:2021-Injection',
+                    what: 'Unsafe eval() sink',
+                    where: 'src/app.py:5',
+                    why: 'Allows arbitrary code execution.',
+                    impact: 'High RCE risk.',
+                    recommendedFix: 'Use ast.literal_eval()',
+                    verificationStep: 'Run Retest',
+                    confidence: 0.95,
+                  },
+                ],
+                safetyNotice: 'AI-GENERATED',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/ai/fix-code') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                engine: 'BUILTIN_AI_CODE_FIXER',
+                language: 'python',
+                filePath: 'src/app.py',
+                errorLineNumber: 5,
+                ruleId: 'python.lang.security.audit.eval-exec-detected',
+                cweId: 'CWE-95',
+                issueSummary: 'Fixed eval() via ast.literal_eval()',
+                explanation: 'Eliminated code injection at line 5.',
+                originalCode: "eval('1+1')",
+                fixedCode: "import ast\nast.literal_eval('1+1')",
+                unifiedDiff: "--- a/src/app.py\n+++ b/src/app.py\n-eval('1+1')\n+ast.literal_eval('1+1')",
+                changedLines: [
+                  {
+                    lineNumber: 5,
+                    originalLine: "eval('1+1')",
+                    fixedLine: "ast.literal_eval('1+1')",
+                    reason: 'Safe literal parser',
+                  },
+                ],
+                verificationSteps: ['Run Retest'],
+                safetyNotice: 'AI-GENERATED',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/ai/optimize-code') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                engine: 'BUILTIN_AI_CODE_OPTIMIZER',
+                language: 'python',
+                optimizationsCount: 1,
+                estimatedComplexityBefore: 'O(n^2)',
+                estimatedComplexityAfter: 'O(n)',
+                speedupSummary: 'Replaced loop string concatenation cleanly.',
+                originalCode: 'for r in rows: out += r',
+                optimizedCode: 'out_parts.append(r)',
+                unifiedDiff: '--- a/worker.py\n+++ b/worker.py',
+                optimizations: [
+                  {
+                    category: 'STRING_BUILDER',
+                    title: 'Avoid O(n^2) concatenation',
+                    lineNumber: 3,
+                    complexityBefore: 'O(n^2)',
+                    complexityAfter: 'O(n)',
+                    impact: 'HIGH',
+                    explanation: 'Use list join',
+                  },
+                ],
+                safetyNotice: 'AI-GENERATED',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/ai/chat') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                projectKey: 'JUICE_SHOP',
+                intent: 'THREAT_ANALYSIS',
+                mode: 'BUILTIN_AI_ENGINE',
+                reply: 'Prioritize eval() RCE fix on src/app.py:5.',
+                referencedIds: ['VULN#801'],
+                codeFix: null,
+                optimization: null,
+                threatOverview: null,
+                suggestedPrompts: ['Fix line 5'],
+                safetyNotice: 'AI-GENERATED',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
       return Promise.resolve(
         new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }),
       );
     });
-    vi.stubGlobal('fetch', fetchMock);
+    return fetchMock;
+  }
+
+  it('signs into SentinelX sidebar shell and verifies overview, targets, findings, and inline AI fix', async () => {
+    vi.stubGlobal('fetch', createEnterpriseFetchMock());
 
     render(<App />);
     expect(await screen.findByText(/Control Plane: ONLINE/i)).toBeInTheDocument();
@@ -516,9 +768,11 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Re-test' }));
     expect((await screen.findAllByText(/ASM-RETEST2/i)).length).toBeGreaterThan(0);
 
-    // 4. Inspect persisted Phase 4 QA defect + Phase 5 vulnerability + severity filter reset + sample findings + Attack Playground
+    // 4. Inspect persisted Phase 4 QA defect + AI Bug Fix + Phase 5 vulnerability + severity filter reset + sample findings
     fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
     expect((await screen.findAllByText(/BUG-PHASE401/i)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'AI Fix Error' }));
+    expect(await screen.findByText(/Generated AI patch for QA defect BUG-PHASE401/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Security Vulnerabilities/i }));
     expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText('Filter vulnerabilities by severity'), {
@@ -527,14 +781,55 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     expect(await screen.findByText(/0 vulnerabilities matching filter \(CRITICAL\)/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset Severity Filter' }));
     expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'AI Fix Error' }));
+    expect(await screen.findByText(/Fixed eval\(\) via ast\.literal_eval\(\)/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
-    expect(await screen.findByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).toBeInTheDocument();
+    expect((await screen.findAllByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).length).toBeGreaterThan(0);
+  });
+
+  it('verifies AI Security Copilot, Attack Playground, Test Library, and Settings', async () => {
+    vi.stubGlobal('fetch', createEnterpriseFetchMock());
+
+    render(<App />);
+    expect(await screen.findByText(/Control Plane: ONLINE/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'secadmin' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
+    expect(await screen.findByRole('heading', { name: /Security & Quality Overview/i })).toBeInTheDocument();
+
+    // 4b. Verify dedicated AI Security Copilot (Chatbot, Threat Intel, Fix Code, Optimize Code)
+    fireEvent.click(screen.getByRole('button', { name: /AI Security Copilot/i }));
+    expect(await screen.findByRole('heading', { name: /SentinelX AI Copilot/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze all security threats in this project' }));
+    expect(await screen.findByText(/Prioritize eval\(\) RCE fix/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'AI Threat Intel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run AI Threat Analysis' }));
+    expect(await screen.findByText('48/100')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Optimize Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Optimize Code with AI' }));
+    expect(await screen.findByText(/Replaced loop string concatenation cleanly/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Attack Playground' }));
     expect(await screen.findByRole('heading', { name: /Attack & Scope Security Playground/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Test Library' }));
     expect(await screen.findByRole('heading', { name: /Security & QA Test Library/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Test Suites \(28\)/i })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter tests by phase readiness'), {
+      target: { value: 'ACTIVE' },
+    });
+    expect(screen.queryByText(/SX-LLM-001/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/SX-DAST-023/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Filter tests by phase readiness'), {
+      target: { value: 'UPCOMING' },
+    });
+    expect(screen.getByText(/SX-CONT-019/i)).toBeInTheDocument();
+    expect(screen.getByText(/SX-CHAOS-028/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Security Risks \(22\)/i }));
+    expect(await screen.findByText(/Application Security Risk Registry/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/RSK-WEB-01/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/RSK-INF-22/i).length).toBeGreaterThan(0);
 
     // 5. Navigate to Settings -> Scoped API keys + Admin RBAC
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
@@ -546,5 +841,33 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     expect(await screen.findByTestId('api-key-plaintext-banner')).toHaveTextContent(
       'sx_live_demo12_secret_value_for_ci',
     );
+  });
+
+  it('switches cleanly to a newly created workspace and project without stale state regressions', async () => {
+    delete (globalThis as { __extraOrgs?: unknown[] }).__extraOrgs;
+    delete (globalThis as { __extraProjects?: Record<string, unknown[]> }).__extraProjects;
+    vi.stubGlobal('fetch', createEnterpriseFetchMock());
+
+    render(<App />);
+    expect(await screen.findByText(/Control Plane: ONLINE/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'secadmin' } });
+    fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
+    expect(await screen.findByRole('heading', { name: /Security & Quality Overview/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New' }));
+    fireEvent.change(screen.getByPlaceholderText('team-slug'), { target: { value: 'ws-alpha' } });
+    fireEvent.change(screen.getByPlaceholderText('Team Name'), { target: { value: 'Alpha Workspace' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create Workspace' }));
+    expect(await screen.findByText(/Created workspace organization Alpha Workspace/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Active Workspace Organization')).toHaveValue('ws-alpha');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Targets' }));
+    fireEvent.change(screen.getByPlaceholderText('JUICE_SHOP'), { target: { value: 'ALPHA_WEB' } });
+    fireEvent.change(screen.getByPlaceholderText('OWASP Juice Shop'), { target: { value: 'Alpha Service' } });
+    fireEvent.click(screen.getByRole('button', { name: 'New Project' }));
+    expect(await screen.findByText(/Created project ALPHA_WEB/i)).toBeInTheDocument();
+    expect(screen.getByLabelText('Navbar Active Project')).toHaveValue('ALPHA_WEB');
   });
 });

@@ -8,14 +8,18 @@ import re
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from sentinelx_security.scanners.models import (
     NormalizedFinding,
     ScannerExecutionResult,
     iter_repository_files,
+    safe_subprocess_env,
     sanitize_snippet,
 )
+
+BUILTIN_SAST_VERSION = "2026.12.05-builtin-ast-v2"
 
 SAST_SUFFIXES = {".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".yml", ".yaml", ".tf"}
 EXACT_CONFIG_NAMES = {"Dockerfile", "docker-compose.yml", "docker-compose.yaml"}
@@ -204,7 +208,212 @@ def _scan_python_ast(source: str, rel_path: str) -> list[NormalizedFinding]:
                         remediation="Use SHA-256/SHA-3 or Argon2/bcrypt for password storage.",
                     ).with_fingerprint()
                 )
+        elif name.startswith(("requests.", "httpx.")) and any(
+            kw.arg == "verify"
+            and isinstance(kw.value, ast.Constant)
+            and kw.value.value is False
+            for kw in node.keywords
+        ):
+            findings.append(
+                NormalizedFinding(
+                    scanner="SEMGREP",
+                    scan_type="SAST",
+                    rule_id="python.requests.security.disabled-cert-validation",
+                    title="TLS certificate verification disabled (verify=False)",
+                    description=(
+                        "Disabling certificate validation enables MITM interception on TLS links."
+                    ),
+                    severity="HIGH",
+                    cvss_score=7.4,
+                    cwe_id="CWE-295",
+                    owasp_category="A02:2021-Cryptographic Failures",
+                    file_path=rel_path,
+                    line_number=lineno,
+                    code_snippet=snippet_at(lineno),
+                    remediation="Remove verify=False and validate CA certificates explicitly.",
+                    category="CONFIGURATION_TESTING",
+                ).with_fingerprint()
+            )
+        elif name == "jwt.decode" and any(
+            kw.arg == "options" for kw in node.keywords
+        ) and "verify_signature" in snippet_at(lineno) and "False" in snippet_at(lineno):
+            findings.append(
+                NormalizedFinding(
+                    scanner="SEMGREP",
+                    scan_type="SAST",
+                    rule_id="python.jwt.security.unverified-signature-decode",
+                    title="JWT decoded with verify_signature=False",
+                    description="Decoding JWT claims without signature verification risks forgery.",
+                    severity="CRITICAL",
+                    cvss_score=9.1,
+                    cwe_id="CWE-347",
+                    owasp_category="A07:2021-Identification and Authentication Failures",
+                    file_path=rel_path,
+                    line_number=lineno,
+                    code_snippet=snippet_at(lineno),
+                    remediation="Require signature and algorithm verification in jwt.decode().",
+                ).with_fingerprint()
+            )
     return findings
+
+
+@dataclass(frozen=True)
+class _TextPatternRule:
+    suffixes: frozenset[str]
+    pattern: re.Pattern[str]
+    rule_id: str
+    title: str
+    description: str
+    severity: str
+    cvss: float
+    cwe_id: str
+    owasp_category: str
+    remediation: str
+    category: str = "SECURITY_TESTING"
+
+
+_TEXT_PATTERN_RULES: tuple[_TextPatternRule, ...] = (
+    _TextPatternRule(
+        frozenset({".js", ".jsx", ".ts", ".tsx"}),
+        re.compile(r"dangerouslySetInnerHTML|\.innerHTML\s*="),
+        "javascript.browser.security.dom-xss-sink",
+        "Potential DOM XSS sink (innerHTML / dangerouslySetInnerHTML)",
+        "Rendering raw HTML strings risks Cross-Site Scripting (XSS).",
+        "MEDIUM",
+        6.1,
+        "CWE-79",
+        "A03:2021-Injection",
+        "Use safe React JSX escaping or sanitize HTML with DOMPurify.",
+    ),
+    _TextPatternRule(
+        frozenset({".java"}),
+        re.compile(r"Runtime\.getRuntime\(\)\.exec\("),
+        "java.lang.security.audit.command-injection-runtime-exec",
+        "Runtime.getRuntime().exec() command invocation",
+        "Direct Runtime.exec calls require strict input allowlisting.",
+        "HIGH",
+        8.1,
+        "CWE-78",
+        "A03:2021-Injection",
+        "Use ProcessBuilder with fixed args and strict validation.",
+    ),
+    _TextPatternRule(
+        frozenset({".java"}),
+        re.compile(
+            r"\.(?:executeQuery|executeUpdate|execute)\s*\([^)]*[\"']\s*\b(?:SELECT|INSERT|UPDATE|DELETE)\b[^;]*\+",
+            re.IGNORECASE,
+        ),
+        "java.lang.security.audit.sqli-formatted-statement",
+        "Potentially injectable Java SQL string concatenation",
+        "Dynamic SQL concatenation passed to Statement execution risks SQL Injection.",
+        "CRITICAL",
+        8.9,
+        "CWE-89",
+        "A03:2021-Injection",
+        "Use PreparedStatement with bound positional or named parameters.",
+    ),
+    _TextPatternRule(
+        frozenset({".java"}),
+        re.compile(r"\bnew\s+ObjectInputStream\s*\("),
+        "java.lang.security.deserialization.objectinputstream",
+        "Unsafe Java ObjectInputStream deserialization",
+        "Deserializing untrusted streams with ObjectInputStream enables gadget RCE.",
+        "HIGH",
+        8.1,
+        "CWE-502",
+        "A08:2021-Software and Data Integrity Failures",
+        "Replace binary Java serialization with JSON/schema-validated DTOs or ObjectInputFilter.",
+    ),
+    _TextPatternRule(
+        frozenset({".yml", ".yaml"}),
+        re.compile(r"^\s*privileged\s*:\s*true\b", re.IGNORECASE),
+        "yaml.kubernetes.security.privileged-container",
+        "Container configured with privileged: true",
+        "Privileged containers bypass kernel isolation and risk escape.",
+        "HIGH",
+        7.8,
+        "CWE-250",
+        "A05:2021-Security Misconfiguration",
+        "Set securityContext.privileged: false and drop unnecessary caps.",
+        "CONFIGURATION_TESTING",
+    ),
+    _TextPatternRule(
+        frozenset({".yml", ".yaml"}),
+        re.compile(r"^\s*ddl-auto\s*:\s*(create|create-drop)\b", re.IGNORECASE),
+        "java.spring.security.hibernate-ddl-auto-destructive",
+        "Destructive Hibernate ddl-auto configuration",
+        "ddl-auto create/create-drop drops persisted schema data on boot.",
+        "MEDIUM",
+        5.5,
+        "CWE-200",
+        "A05:2021-Security Misconfiguration",
+        "Use ddl-auto: validate paired with Flyway/Liquibase migrations.",
+        "CONFIGURATION_TESTING",
+    ),
+    _TextPatternRule(
+        frozenset({".yml", ".yaml"}),
+        re.compile(r"^\s*network_mode\s*:\s*['\"]?host\b", re.IGNORECASE),
+        "yaml.docker.security.host-network-mode",
+        "Container configured with host network_mode",
+        "Host network namespace bypasses bridge isolation and exposes host sockets.",
+        "HIGH",
+        7.4,
+        "CWE-284",
+        "A05:2021-Security Misconfiguration",
+        "Use isolated bridge networks and publish only required ports.",
+        "CONFIGURATION_TESTING",
+    ),
+    _TextPatternRule(
+        frozenset({".js", ".jsx", ".ts", ".tsx"}),
+        re.compile(r"\b(?:exec|execSync)\s*\("),
+        "javascript.lang.security.child-process-exec",
+        "Node.js child_process exec() shell invocation",
+        "exec()/execSync() spawns a shell and risks command injection.",
+        "HIGH",
+        8.1,
+        "CWE-78",
+        "A03:2021-Injection",
+        "Use execFile/spawn with an array of fixed arguments.",
+    ),
+    _TextPatternRule(
+        frozenset({".js", ".jsx", ".ts", ".tsx"}),
+        re.compile(r"\brejectUnauthorized\s*:\s*false\b"),
+        "javascript.node.security.tls-reject-unauthorized-false",
+        "Node.js TLS certificate verification disabled (rejectUnauthorized: false)",
+        "Disabling Node.js TLS validation permits MITM interception of outbound traffic.",
+        "HIGH",
+        7.4,
+        "CWE-295",
+        "A02:2021-Cryptographic Failures",
+        "Remove rejectUnauthorized: false and validate trusted CA certificates.",
+        "CONFIGURATION_TESTING",
+    ),
+    _TextPatternRule(
+        frozenset({".js", ".jsx", ".ts", ".tsx"}),
+        re.compile(r"\bnew\s+Function\s*\("),
+        "javascript.lang.security.audit.new-function-eval",
+        "Dynamic JavaScript code compilation via new Function()",
+        "Constructing functions from strings behaves like eval() and enables code injection.",
+        "HIGH",
+        8.1,
+        "CWE-95",
+        "A03:2021-Injection",
+        "Replace dynamic Function constructors with explicit typed handlers.",
+    ),
+    _TextPatternRule(
+        frozenset({".tf"}),
+        re.compile(r"0\.0\.0\.0/0"),
+        "terraform.aws.security.open-cidr-ingress",
+        "Terraform security rule exposes 0.0.0.0/0 open CIDR",
+        "Unrestricted IPv4 CIDR 0.0.0.0/0 permits global internet ingress.",
+        "MEDIUM",
+        5.3,
+        "CWE-284",
+        "A05:2021-Security Misconfiguration",
+        "Scope CIDR blocks strictly to private VPCs or trusted gateways.",
+        "CONFIGURATION_TESTING",
+    ),
+)
 
 
 def _scan_text_rules(text: str, path: Path, rel_path: str) -> list[NormalizedFinding]:
@@ -217,84 +426,25 @@ def _scan_text_rules(text: str, path: Path, rel_path: str) -> list[NormalizedFin
         if not stripped or stripped.startswith(("//", "#", "/*", "*")):
             continue
 
-        if suffix in {".js", ".jsx", ".ts", ".tsx"} and (
-            "dangerouslySetInnerHTML" in line or ".innerHTML =" in line or ".innerHTML=" in line
-        ):
+        for rule in _TEXT_PATTERN_RULES:
+            if suffix not in rule.suffixes or not rule.pattern.search(line):
+                continue
             findings.append(
                 NormalizedFinding(
                     scanner="SEMGREP",
                     scan_type="SAST",
-                    rule_id="javascript.browser.security.dom-xss-sink",
-                    title="Potential DOM XSS sink (innerHTML / dangerouslySetInnerHTML)",
-                    description="Rendering raw HTML strings risks Cross-Site Scripting (XSS).",
-                    severity="MEDIUM",
-                    cvss_score=6.1,
-                    cwe_id="CWE-79",
-                    owasp_category="A03:2021-Injection",
+                    rule_id=rule.rule_id,
+                    title=rule.title,
+                    description=rule.description,
+                    severity=rule.severity,
+                    cvss_score=rule.cvss,
+                    cwe_id=rule.cwe_id,
+                    owasp_category=rule.owasp_category,
                     file_path=rel_path,
                     line_number=idx,
                     code_snippet=sanitize_snippet(line),
-                    remediation="Use safe React JSX escaping or sanitize HTML with DOMPurify.",
-                ).with_fingerprint()
-            )
-        elif suffix == ".java" and "Runtime.getRuntime().exec(" in line:
-            findings.append(
-                NormalizedFinding(
-                    scanner="SEMGREP",
-                    scan_type="SAST",
-                    rule_id="java.lang.security.audit.command-injection-runtime-exec",
-                    title="Runtime.getRuntime().exec() command invocation",
-                    description="Direct Runtime.exec calls require strict input allowlisting.",
-                    severity="HIGH",
-                    cvss_score=8.1,
-                    cwe_id="CWE-78",
-                    owasp_category="A03:2021-Injection",
-                    file_path=rel_path,
-                    line_number=idx,
-                    code_snippet=sanitize_snippet(line),
-                    remediation="Use ProcessBuilder with fixed args and strict validation.",
-                ).with_fingerprint()
-            )
-        elif suffix in {".yml", ".yaml"} and re.search(
-            r"^\s*privileged\s*:\s*true\b", line, re.IGNORECASE
-        ):
-            findings.append(
-                NormalizedFinding(
-                    scanner="SEMGREP",
-                    scan_type="SAST",
-                    rule_id="yaml.kubernetes.security.privileged-container",
-                    title="Container configured with privileged: true",
-                    description="Privileged containers bypass kernel isolation and risk escape.",
-                    severity="HIGH",
-                    cvss_score=7.8,
-                    cwe_id="CWE-250",
-                    owasp_category="A05:2021-Security Misconfiguration",
-                    file_path=rel_path,
-                    line_number=idx,
-                    code_snippet=sanitize_snippet(line),
-                    remediation="Set securityContext.privileged: false and drop unnecessary caps.",
-                    category="CONFIGURATION_TESTING",
-                ).with_fingerprint()
-            )
-        elif suffix in {".yml", ".yaml"} and re.search(
-            r"^\s*ddl-auto\s*:\s*(create|create-drop)\b", line, re.IGNORECASE
-        ):
-            findings.append(
-                NormalizedFinding(
-                    scanner="SEMGREP",
-                    scan_type="SAST",
-                    rule_id="java.spring.security.hibernate-ddl-auto-destructive",
-                    title="Destructive Hibernate ddl-auto configuration",
-                    description="ddl-auto create/create-drop drops persisted schema data on boot.",
-                    severity="MEDIUM",
-                    cvss_score=5.5,
-                    cwe_id="CWE-200",
-                    owasp_category="A05:2021-Security Misconfiguration",
-                    file_path=rel_path,
-                    line_number=idx,
-                    code_snippet=sanitize_snippet(line),
-                    remediation="Use ddl-auto: validate paired with Flyway/Liquibase migrations.",
-                    category="CONFIGURATION_TESTING",
+                    remediation=rule.remediation,
+                    category=rule.category,
                 ).with_fingerprint()
             )
 
@@ -322,18 +472,31 @@ def _scan_text_rules(text: str, path: Path, rel_path: str) -> list[NormalizedFin
     return findings
 
 
-def _run_cli(semgrep_bin: str, repo_dir: Path, start: float) -> ScannerExecutionResult | None:
+def _run_cli(
+    semgrep_bin: str,
+    repo_dir: Path,
+    start: float,
+    *,
+    timeout_s: int = 90,
+) -> tuple[ScannerExecutionResult | None, str | None]:
     cmd = [semgrep_bin, "--config", "auto", "--json", "--quiet", str(repo_dir)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
+        proc = subprocess.run(
+            cmd,
+            env=safe_subprocess_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return None, f"Semgrep CLI execution failed ({type(exc).__name__})"
     if proc.returncode not in {0, 1} or not proc.stdout.strip():
-        return None
+        return None, f"Semgrep CLI exited with code {proc.returncode}"
     try:
         payload = json.loads(proc.stdout)
     except json.JSONDecodeError:
-        return None
+        return None, "Semgrep CLI produced malformed JSON output"
 
     findings: list[NormalizedFinding] = []
     for item in payload.get("results", []):
@@ -371,36 +534,60 @@ def _run_cli(semgrep_bin: str, repo_dir: Path, start: float) -> ScannerExecution
             ).with_fingerprint()
         )
     elapsed_ms = int((time.perf_counter() - start) * 1000)
-    return ScannerExecutionResult(
-        scanner="SEMGREP",
-        scan_type="SAST",
-        mode="CLI",
-        exit_code=proc.returncode,
-        duration_ms=elapsed_ms,
-        files_scanned=len(payload.get("paths", {}).get("scanned", [])),
-        findings=findings,
-        raw_payload={"mode": "CLI", "results": findings_to_dicts(findings)},
-    ).finalized()
+    return (
+        ScannerExecutionResult(
+            scanner="SEMGREP",
+            scan_type="SAST",
+            mode="CLI",
+            exit_code=proc.returncode,
+            duration_ms=elapsed_ms,
+            files_scanned=len(payload.get("paths", {}).get("scanned", [])),
+            findings=findings,
+            raw_payload={"mode": "CLI", "results": findings_to_dicts(findings)},
+            fallback_used=False,
+        ).finalized(),
+        None,
+    )
 
 
 def findings_to_dicts(findings: list[NormalizedFinding]) -> list[dict[str, object]]:
     return [f.to_dict() for f in findings]
 
 
-def run_semgrep_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutionResult:
-    """Runs Semgrep CLI if available or built-in Python AST + multi-lang SAST/Config rules."""
+def run_semgrep_scan(
+    repo_dir: Path,
+    prefer_cli: bool = True,
+    *,
+    profile: str = "SAFE",
+    max_files: int | None = None,
+    timeout_s: int = 90,
+) -> ScannerExecutionResult:
+    """Runs Semgrep CLI if allowed by profile & installed, or built-in AST/SAST rules."""
     start = time.perf_counter()
-    if prefer_cli:
+    normalized_profile = profile.strip().upper()
+    cli_allowed = prefer_cli and normalized_profile != "PASSIVE"
+    fallback_reason: str | None = None
+    if normalized_profile == "PASSIVE":
+        fallback_reason = "PASSIVE profile runs offline AST/config rules without remote CLI sync"
+    elif cli_allowed:
         semgrep_bin = shutil.which("semgrep")
         if semgrep_bin:
-            cli_res = _run_cli(semgrep_bin, repo_dir, start)
+            cli_res, cli_err = _run_cli(semgrep_bin, repo_dir, start, timeout_s=timeout_s)
             if cli_res is not None:
                 return cli_res
+            fallback_reason = cli_err
+        else:
+            fallback_reason = "Semgrep CLI not installed; using built-in AST/SAST rules"
+    else:
+        fallback_reason = "prefer_cli=False; using built-in AST/SAST rules"
 
     files_scanned = 0
     findings: list[NormalizedFinding] = []
     for file_path, rel_path in iter_repository_files(
-        repo_dir, allowed_suffixes=SAST_SUFFIXES, exact_names=EXACT_CONFIG_NAMES
+        repo_dir,
+        allowed_suffixes=SAST_SUFFIXES,
+        exact_names=EXACT_CONFIG_NAMES,
+        max_files=max_files,
     ):
         files_scanned += 1
         try:
@@ -409,7 +596,7 @@ def run_semgrep_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutio
             continue
         if file_path.suffix.lower() == ".py":
             findings.extend(_scan_python_ast(text, rel_path))
-        else:
+        elif normalized_profile != "PASSIVE":
             findings.extend(_scan_text_rules(text, file_path, rel_path))
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
@@ -423,8 +610,13 @@ def run_semgrep_scan(repo_dir: Path, prefer_cli: bool = True) -> ScannerExecutio
         findings=findings,
         raw_payload={
             "mode": "BUILTIN_AST_SAST",
+            "profile": normalized_profile,
+            "max_files": max_files,
             "files_scanned": files_scanned,
             "findings_count": len(findings),
             "results": findings_to_dicts(findings),
         },
+        fallback_used=True,
+        fallback_reason=fallback_reason,
+        advisory_db_version=BUILTIN_SAST_VERSION,
     ).finalized()

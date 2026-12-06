@@ -27,6 +27,7 @@ import com.sentinelx.authentication.dto.AuthDtos.CreateApiKeyRequest;
 import com.sentinelx.authentication.dto.AuthDtos.RegisterRequest;
 import com.sentinelx.common.ScopeViolationException;
 import com.sentinelx.orchestration.AssessmentService;
+import com.sentinelx.orchestration.OwnershipProofVerifier;
 import com.sentinelx.orchestration.ProjectGovernanceService;
 import com.sentinelx.orchestration.TargetScopeService;
 import com.sentinelx.orchestration.dto.AssessmentDtos;
@@ -55,10 +56,16 @@ import com.sentinelx.persistence.repository.ProjectRepository;
 import com.sentinelx.persistence.repository.RefreshTokenRepository;
 import com.sentinelx.persistence.repository.RoleRepository;
 import com.sentinelx.persistence.repository.UserRepository;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -339,6 +346,84 @@ class TenantAndAssessmentUnitTest {
         assertTrue(created.plaintextKey().startsWith("sx_live_"));
         assertNotEquals(created.plaintextKey(), jwt.sha256Hex(created.plaintextKey()));
         assertFalse(created.key().keyPrefix().equals(created.plaintextKey()));
+    }
+
+    @Test
+    void externalOwnershipProofRejectsTokenEchoAndVerifiesHttpWellKnownOverLiveServer() throws IOException {
+        ProjectRepository projectRepo = mock(ProjectRepository.class);
+        AssetRepository assetRepo = mock(AssetRepository.class);
+        UserRepository userRepo = mock(UserRepository.class);
+        RedisStateService redis = mock(RedisStateService.class);
+        AssetGraphService graph = mock(AssetGraphService.class);
+        AuditService audit = mock(AuditService.class);
+        OrganizationRepository orgRepo = mock(OrganizationRepository.class);
+        OrganizationMemberRepository memberRepo = mock(OrganizationMemberRepository.class);
+
+        TenantAccessService tenantAccess = new TenantAccessService(orgRepo, memberRepo, userRepo);
+        TargetScopeService scopeService = new TargetScopeService(
+                assetRepo, projectRepo, userRepo, audit, tenantAccess, true);
+        ProjectGovernanceService governance = new ProjectGovernanceService(
+                projectRepo, assetRepo, userRepo, redis, graph, audit, scopeService, tenantAccess,
+                new OwnershipProofVerifier());
+
+        UserEntity alice = createUser(10L, "alice");
+        OrganizationEntity org = createOrg(30L, "ws-alice", alice);
+        ProjectEntity project = createProject(40L, "EXTP", org, alice);
+        OrganizationMemberEntity member = createMember(org, alice, TenantAccessService.ORG_ROLE_OWNER);
+        SentinelUserPrincipal principal = new SentinelUserPrincipal(10L, "alice", RoleType.VIEWER, true, true);
+
+        AtomicReference<String> servedToken = new AtomicReference<>("");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/.well-known/sentinelx-verification.txt", exchange -> {
+            byte[] data = servedToken.get().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(servedToken.get().isBlank() ? 404 : 200, data.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(data);
+            }
+        });
+        server.start();
+
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+            AssetEntity asset = new AssetEntity();
+            setId(asset, 90L);
+            asset.setProject(project);
+            asset.setName("WellKnown Target");
+            asset.setAssetType("WEB_APP");
+            asset.setBaseUrlOrHost(baseUrl);
+            asset.setRepositoryUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/missing/repo");
+
+            when(projectRepo.findByProjectKey("EXTP")).thenReturn(Optional.of(project));
+            when(memberRepo.findByOrganizationIdAndUserId(30L, 10L)).thenReturn(Optional.of(member));
+            when(userRepo.findById(10L)).thenReturn(Optional.of(alice));
+            when(assetRepo.findByIdAndProjectId(90L, 40L)).thenReturn(Optional.of(asset));
+            when(assetRepo.saveAndFlush(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
+            when(assetRepo.findByProjectIdAndAuthorizedTrue(40L)).thenReturn(List.of(asset));
+
+            VerificationChallengeResponse httpChallenge = governance.requestVerificationChallenge(
+                    "EXTP", 90L, new VerificationChallengeRequest("HTTP_WELL_KNOWN"), principal, "127.0.0.1");
+
+            // Token echo without serving /.well-known/sentinelx-verification.txt must fail closed
+            assertThrows(ScopeViolationException.class, () -> governance.verifyAssetOwnership(
+                    "EXTP", 90L, new VerifyAssetOwnershipRequest(httpChallenge.verificationToken()),
+                    principal, "127.0.0.1"));
+
+            // Serving the genuine challenge token succeeds cleanly
+            servedToken.set(httpChallenge.verificationToken());
+            AssetSummary verified = governance.verifyAssetOwnership(
+                    "EXTP", 90L, new VerifyAssetOwnershipRequest(httpChallenge.verificationToken()),
+                    principal, "127.0.0.1");
+            assertTrue(verified.authorized());
+
+            // GITHUB_APP without .sentinelx-verify fails closed
+            VerificationChallengeResponse ghChallenge = governance.requestVerificationChallenge(
+                    "EXTP", 90L, new VerificationChallengeRequest("GITHUB_APP"), principal, "127.0.0.1");
+            assertThrows(ScopeViolationException.class, () -> governance.verifyAssetOwnership(
+                    "EXTP", 90L, new VerifyAssetOwnershipRequest(ghChallenge.verificationToken()),
+                    principal, "127.0.0.1"));
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static UserEntity createUser(Long id, String username) {

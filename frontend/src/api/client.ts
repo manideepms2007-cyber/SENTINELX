@@ -2,6 +2,109 @@ export type RoleType = 'ADMINISTRATOR' | 'SECURITY_ANALYST' | 'QA_ENGINEER' | 'V
 export type OrgRole = 'OWNER' | 'ADMIN' | 'DEVELOPER' | 'VIEWER';
 export type AssessmentMode = 'BLACK_BOX' | 'WHITE_BOX' | 'FULL';
 
+export interface AttackChainBrief {
+  chainId: string;
+  title: string;
+  severity: string;
+  summary: string;
+  mitigationPriority: string;
+  linkedItems: string[];
+}
+
+export interface ThreatBriefItem {
+  threatId: string;
+  findingId: number | null;
+  title: string;
+  severity: string;
+  cvssScore: number;
+  status: string;
+  cweId: string;
+  owaspCategory: string;
+  what: string;
+  where: string;
+  why: string;
+  impact: string;
+  recommendedFix: string;
+  verificationStep: string;
+  confidence: number;
+}
+
+export interface AiThreatAnalyzeResponse {
+  projectKey: string;
+  targetUrl: string | null;
+  engine: string;
+  riskScore: number;
+  riskLevel: string;
+  openVulnerabilitiesCount: number;
+  openQaBugsCount: number;
+  severityBreakdown: Record<string, number>;
+  executiveSummary: string;
+  attackChains: AttackChainBrief[];
+  threats: ThreatBriefItem[];
+  safetyNotice: string;
+}
+
+export interface ChangedLineBrief {
+  lineNumber: number;
+  originalLine: string;
+  fixedLine: string;
+  reason: string;
+}
+
+export interface AiFixCodeResponse {
+  engine: string;
+  language: string;
+  filePath: string | null;
+  errorLineNumber: number;
+  ruleId: string | null;
+  cweId: string | null;
+  issueSummary: string;
+  explanation: string;
+  originalCode: string;
+  fixedCode: string;
+  unifiedDiff: string;
+  changedLines: ChangedLineBrief[];
+  verificationSteps: string[];
+  safetyNotice: string;
+}
+
+export interface OptimizationBrief {
+  category: string;
+  title: string;
+  lineNumber: number;
+  complexityBefore: string;
+  complexityAfter: string;
+  impact: string;
+  explanation: string;
+}
+
+export interface AiOptimizeCodeResponse {
+  engine: string;
+  language: string;
+  optimizationsCount: number;
+  estimatedComplexityBefore: string;
+  estimatedComplexityAfter: string;
+  speedupSummary: string;
+  originalCode: string;
+  optimizedCode: string;
+  unifiedDiff: string;
+  optimizations: OptimizationBrief[];
+  safetyNotice: string;
+}
+
+export interface AiChatResponse {
+  projectKey: string;
+  intent: string;
+  mode: string;
+  reply: string;
+  referencedIds: string[];
+  codeFix: AiFixCodeResponse | null;
+  optimization: AiOptimizeCodeResponse | null;
+  threatOverview: AiThreatAnalyzeResponse | null;
+  suggestedPrompts: string[];
+  safetyNotice: string;
+}
+
 export const TESTING_CATEGORIES = [
   'FUNCTIONAL_QA',
   'UI_TESTING',
@@ -241,6 +344,9 @@ export interface VulnerabilitySummary {
   packagePurl: string | null;
   fixedVersion: string | null;
   codeSnippet: string | null;
+  endpointUrl?: string | null;
+  httpMethod?: string | null;
+  evidence?: string | null;
   remediation: string | null;
   humanVerified: boolean;
   detectedAt: string;
@@ -254,6 +360,8 @@ export interface SecurityScanResultResponse {
   sastCount: number;
   scaCount: number;
   secretsCount: number;
+  dastCount?: number;
+  apiSecurityCount?: number;
   totalDependencies: number;
 }
 
@@ -586,6 +694,21 @@ export const sentinelApi = {
       token,
     ),
 
+  executeDast: (
+    token: string,
+    assessmentKey: string,
+    payload: {
+      profile?: 'SAFE' | 'STANDARD' | 'PASSIVE';
+      scanners?: string[];
+      apiEndpoints?: string[];
+    } = {},
+  ) =>
+    requestJson<SecurityScanResultResponse>(
+      `/api/v1/assessments/${assessmentKey}/execute-dast`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
   getSecurityResults: (token: string, assessmentKey: string) =>
     requestJson<SecurityScanResultResponse>(
       `/api/v1/assessments/${assessmentKey}/security-results`,
@@ -614,6 +737,65 @@ export const sentinelApi = {
 
   getScanRawEvidence: (token: string, scanId: number) =>
     requestJson<ScannerRawEvidenceResponse>(`/api/v1/scans/${scanId}/raw-evidence`, {}, token),
+
+  analyzeAiThreats: (
+    token: string,
+    projectKey: string,
+    payload: { vulnerabilityId?: number; codeSnippet?: string; targetUrl?: string } = {},
+  ) =>
+    requestJson<AiThreatAnalyzeResponse>(
+      `/api/v1/projects/${projectKey}/ai/threats`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  fixCodeWithAi: (
+    token: string,
+    projectKey: string,
+    payload: {
+      vulnerabilityId?: number;
+      bugId?: number;
+      code?: string;
+      language?: string;
+      filePath?: string;
+      lineNumber?: number;
+    },
+  ) =>
+    requestJson<AiFixCodeResponse>(
+      `/api/v1/projects/${projectKey}/ai/fix-code`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  optimizeCodeWithAi: (
+    token: string,
+    projectKey: string,
+    payload: { code: string; language?: string; filePath?: string },
+  ) =>
+    requestJson<AiOptimizeCodeResponse>(
+      `/api/v1/projects/${projectKey}/ai/optimize-code`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  chatWithAiCopilot: (
+    token: string,
+    projectKey: string,
+    payload: {
+      message: string;
+      vulnerabilityId?: number;
+      bugId?: number;
+      codeSnippet?: string;
+      language?: string;
+      lineNumber?: number;
+      history?: Array<{ role: string; content: string }>;
+    },
+  ) =>
+    requestJson<AiChatResponse>(
+      `/api/v1/projects/${projectKey}/ai/chat`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
 
   fetchAuthenticatedBlobUrl: async (token: string, relativePath: string): Promise<string> => {
     const response = await fetch(`${API_BASE}${relativePath}`, {

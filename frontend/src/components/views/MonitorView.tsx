@@ -124,6 +124,23 @@ export function MonitorView({
     }
   }
 
+  async function handleRunDast() {
+    if (!activeRun) return;
+    setBusy(true);
+    try {
+      const res = await sentinelApi.executeDast(token, activeRun.assessmentKey, { profile: 'SAFE' });
+      setSecResult(res);
+      await onRefresh();
+      onStatus(
+        `Black-box DAST/API scan completed for ${activeRun.assessmentKey}: ${res.dastCount ?? 0} OWASP ZAP, ${res.apiSecurityCount ?? 0} API Security finding(s)`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'DAST scan failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleInspectRawEvidence(scanId: number) {
     try {
       const evidence = await sentinelApi.getScanRawEvidence(token, scanId);
@@ -174,21 +191,32 @@ export function MonitorView({
             Live Assessment Monitor
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Inspect Phase 4 QA checks, screenshots, Phase 5 SAST/SCA scans, MongoDB evidence, and
-            audit telemetry.
+            Inspect Phase 4 QA checks, screenshots, Phase 5 SAST/SCA, Phase 6 DAST/API scans,
+            MongoDB evidence, and audit telemetry.
           </p>
         </div>
         <div className="flex items-center gap-2">
           {canRun && activeRun && activeRun.mode !== 'WHITE_BOX' && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleRunQa()}
-              className="inline-flex items-center gap-1.5 rounded bg-[#A3E635] px-3 py-1.5 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {busy ? 'Running QA...' : 'Run QA Engine'}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRunQa()}
+                className="inline-flex items-center gap-1.5 rounded bg-[#A3E635] px-3 py-1.5 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {busy ? 'Running QA...' : 'Run QA Engine'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRunDast()}
+                className="inline-flex items-center gap-1.5 rounded border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-300 hover:bg-violet-500/20 disabled:opacity-50"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {busy ? 'Probing...' : 'Run DAST/API'}
+              </button>
+            </>
           )}
           {canRun && activeRun && activeRun.repositoryUrl && activeRun.mode !== 'BLACK_BOX' && (
             <button
@@ -323,6 +351,16 @@ export function MonitorView({
               </div>
             )}
 
+          {activeRun.summary?.dastStatus === 'FAILED' &&
+            typeof activeRun.summary.dastError === 'string' && (
+              <div
+                role="alert"
+                className="rounded border border-rose-500/40 bg-rose-950/40 px-4 py-2.5 font-mono text-xs text-rose-200"
+              >
+                Phase 6 DAST/API Worker Error: {activeRun.summary.dastError}
+              </div>
+            )}
+
           {activeRun.mode !== 'WHITE_BOX' && (
             <Panel
               title="Executed QA Checks & Screenshot Evidence"
@@ -432,19 +470,19 @@ export function MonitorView({
             </Panel>
           )}
 
-          {(activeRun.mode !== 'BLACK_BOX' && (activeSecResult?.scans.length || activeRun.repositoryUrl)) && (
+          {(activeSecResult?.scans.length || activeRun.mode !== 'WHITE_BOX' || activeRun.repositoryUrl) && (
             <Panel
-              title={`White-Box SAST, SCA & Secret Scans (${activeSecResult?.scans.length ?? 0})`}
+              title={`Security Scans — DAST, API, SAST, SCA & Secrets (${activeSecResult?.scans.length ?? 0})`}
               subtitle={
                 activeSecResult
-                  ? `SAST: ${activeSecResult.sastCount} · SCA: ${activeSecResult.scaCount} · Secrets: ${activeSecResult.secretsCount} · Deps: ${activeSecResult.totalDependencies}`
-                  : `Persisted white-box scans for ${activeRun.assessmentKey}`
+                  ? `DAST: ${activeSecResult.dastCount ?? 0} · API: ${activeSecResult.apiSecurityCount ?? 0} · SAST: ${activeSecResult.sastCount} · SCA: ${activeSecResult.scaCount} · Secrets: ${activeSecResult.secretsCount} · Deps: ${activeSecResult.totalDependencies}`
+                  : `Persisted security scans for ${activeRun.assessmentKey}`
               }
             >
               {!activeSecResult || activeSecResult.scans.length === 0 ? (
                 <EmptyState
-                  title="No white-box scans recorded yet"
-                  description="Click Run SAST/SCA above to execute Semgrep, Trivy, and Gitleaks against this target repository."
+                  title="No security scans recorded yet"
+                  description="Click Run DAST/API or Run SAST/SCA above to execute OWASP ZAP, API Security, Semgrep, Trivy, or Gitleaks."
                 />
               ) : (
                 <div className="overflow-x-auto">

@@ -23,6 +23,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
@@ -78,6 +79,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'library', label: 'Test Library', icon: BookOpen },
       { id: 'findings', label: 'Findings', icon: ShieldAlert },
       { id: 'playground', label: 'Attack Playground', icon: Terminal },
+      { id: 'ai', label: 'AI Security Copilot', icon: Sparkles, tag: 'AI' },
       { id: 'rag', label: 'RAG Security', icon: Database },
       { id: 'agents', label: 'Agent Security', icon: Bot },
       { id: 'score', label: 'Security Score', icon: Gauge },
@@ -102,6 +104,7 @@ const VIEW_LABELS: Record<NavViewId, string> = {
   library: 'Test Library',
   findings: 'Findings & Evidence',
   playground: 'Attack Playground',
+  ai: 'AI Security Copilot · Threat, Fix & Optimize',
   rag: 'RAG Security',
   agents: 'AI Agent Security',
   score: 'Security Score Engine',
@@ -300,7 +303,7 @@ export function AppShell({
             <div className="min-w-0">
               <p className="truncate text-xs font-medium text-[#E6EDF3]">{session.user.fullName}</p>
               <p className="truncate font-mono text-[10px] text-[#8B98A5]">
-                {session.user.username} · {session.user.role}
+                {session.user.username} · {activeOrg?.callerRole ?? session.user.role}
               </p>
             </div>
           )}

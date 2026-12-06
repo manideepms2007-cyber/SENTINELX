@@ -3,6 +3,7 @@ import { Bot, Bug, CheckCircle2, Download, FileCode2, RefreshCw, ShieldAlert } f
 import {
   ApiClientError,
   sentinelApi,
+  type AiFixCodeResponse,
   type BugReportSummary,
   type BugStatus,
   type VulnerabilityStatus,
@@ -22,6 +23,7 @@ interface FindingsViewProps {
   onStatus: (message: string) => void;
   onError: (message: string) => void;
   onTriggerRetestWorkflow: () => void;
+  onOpenAiCopilot?: (tab: 'chat' | 'fix', vulnerabilityId?: number) => void;
 }
 
 export function FindingsView({
@@ -35,6 +37,7 @@ export function FindingsView({
   onStatus,
   onError,
   onTriggerRetestWorkflow,
+  onOpenAiCopilot,
 }: FindingsViewProps) {
   const [showSamplePreview, setShowSamplePreview] = useState(false);
   const [tabOverride, setTabOverride] = useState<'bugs' | 'vulns' | null>(null);
@@ -43,6 +46,7 @@ export function FindingsView({
   const [selectedVulnId, setSelectedVulnId] = useState<number | null>(null);
   const [sampleItems, setSampleItems] = useState<SampleFindingItem[]>(PREVIEW_SAMPLE_FINDINGS);
   const [selectedSampleId, setSelectedSampleId] = useState(PREVIEW_SAMPLE_FINDINGS[0].id);
+  const [inlineAiFix, setInlineAiFix] = useState<AiFixCodeResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
   const activeTab =
@@ -69,7 +73,8 @@ export function FindingsView({
         vuln.title.toLowerCase().includes(q) ||
         (vuln.scannerName ?? '').toLowerCase().includes(q) ||
         (vuln.ruleId ?? '').toLowerCase().includes(q) ||
-        (vuln.filePath ?? '').toLowerCase().includes(q)
+        (vuln.filePath ?? '').toLowerCase().includes(q) ||
+        (vuln.endpointUrl ?? '').toLowerCase().includes(q)
       );
     }
     return true;
@@ -124,6 +129,61 @@ export function FindingsView({
     }
   }
 
+  async function handleGenerateAiFix(vuln: VulnerabilitySummary) {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      const fix = await sentinelApi.fixCodeWithAi(token, projectKey, {
+        vulnerabilityId: vuln.id,
+        code: vuln.codeSnippet ?? undefined,
+        filePath: vuln.filePath ?? undefined,
+        lineNumber: vuln.lineNumber ?? undefined,
+      });
+      setInlineAiFix(fix);
+      onStatus(`Generated AI patch for #${vuln.id} at line ${fix.errorLineNumber}.`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? err.message : 'AI fix generation failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleGenerateBugAiFix(bug: BugReportSummary) {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      const fix = await sentinelApi.fixCodeWithAi(token, projectKey, {
+        bugId: bug.id,
+        filePath: bug.caseKey ?? 'qa-check',
+      });
+      setInlineAiFix(fix);
+      onStatus(`Generated AI patch for QA defect ${bug.bugKey} at line ${fix.errorLineNumber}.`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? err.message : 'AI fix generation failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function renderInlineAiFixCard(fix: AiFixCodeResponse) {
+    return (
+      <div className="space-y-2 rounded border border-violet-500/40 bg-violet-950/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-violet-200">
+            {fix.issueSummary} (Line {fix.errorLineNumber})
+          </span>
+          <StatusBadge label="AI-GENERATED · VERIFY BEFORE APPLY" tone="violet" />
+        </div>
+        <p className="text-[#CBD5E1]">{fix.explanation}</p>
+        <CodeViewer
+          title={`ai-fix://${fix.filePath ?? fix.language}:${fix.errorLineNumber}`}
+          code={fix.fixedCode}
+        />
+        <CodeViewer title="ai-fix.patch" code={fix.unifiedDiff} />
+      </div>
+    );
+  }
+
   function exportBugsJson() {
     const payload =
       showSamplePreview && filteredBugs.length === 0 && filteredVulns.length === 0
@@ -153,8 +213,8 @@ export function FindingsView({
             Defects &amp; Findings Workbench
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Review persisted Phase 4 QA defects (<code>bug_reports</code>) and Phase 5 SAST, SCA,
-            and Secret findings (<code>vulnerabilities</code>).
+            Review persisted Phase 4 QA defects (<code>bug_reports</code>), Phase 5 SAST/SCA/Secrets,
+            and Phase 6 Black-Box DAST &amp; API findings (<code>vulnerabilities</code>).
           </p>
         </div>
 
@@ -165,6 +225,7 @@ export function FindingsView({
               onClick={() => {
                 setTabOverride('bugs');
                 setShowSamplePreview(false);
+                setInlineAiFix(null);
               }}
               className={`rounded px-2.5 py-1 font-medium ${
                 activeTab === 'bugs' && !showSamplePreview
@@ -179,6 +240,7 @@ export function FindingsView({
               onClick={() => {
                 setTabOverride('vulns');
                 setShowSamplePreview(false);
+                setInlineAiFix(null);
               }}
               className={`rounded px-2.5 py-1 font-medium ${
                 activeTab === 'vulns' && !showSamplePreview
@@ -262,7 +324,10 @@ export function FindingsView({
                       <button
                         key={bug.id}
                         type="button"
-                        onClick={() => setSelectedBugId(bug.id)}
+                        onClick={() => {
+                          setSelectedBugId(bug.id);
+                          setInlineAiFix(null);
+                        }}
                         className={`w-full rounded border p-3 text-left text-xs ${
                           activeBug?.id === bug.id
                             ? 'border-[#A3E635]/60 bg-[#1B232D]'
@@ -323,6 +388,23 @@ export function FindingsView({
                       )}
                       <button
                         type="button"
+                        disabled={busy}
+                        onClick={() => void handleGenerateBugAiFix(activeBug)}
+                        className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:border-violet-400"
+                      >
+                        <Bot className="h-3 w-3" /> AI Fix Error
+                      </button>
+                      {onOpenAiCopilot && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAiCopilot('chat')}
+                          className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-cyan-300 hover:border-cyan-400"
+                        >
+                          Ask AI Chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
                         onClick={onTriggerRetestWorkflow}
                         className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
                       >
@@ -352,6 +434,7 @@ export function FindingsView({
                         <p className="mt-1 text-[#F8FAFC]">{activeBug.testExecutionId ?? '—'}</p>
                       </div>
                     </div>
+                    {inlineAiFix && renderInlineAiFixCard(inlineAiFix)}
                   </div>
                 </Panel>
               )}
@@ -365,12 +448,12 @@ export function FindingsView({
           {vulnerabilities.length === 0 ? (
             <EmptyState
               title="0 persisted security vulnerabilities in project"
-              description="Run a Phase 5 White-box or Full assessment on a target with repositoryUrl to inspect Semgrep SAST, Trivy SCA, and Gitleaks findings."
+              description="Run a Phase 5 White-box SAST/SCA or Phase 6 Black-box DAST & API Security assessment to inspect persisted vulnerabilities."
             />
           ) : (
             <div className="grid gap-4 lg:grid-cols-12">
               <Panel
-                title={`Persisted SAST / SCA / Secret Findings (${filteredVulns.length})`}
+                title={`Persisted Security Findings (${filteredVulns.length})`}
                 subtitle={`PostgreSQL vulnerabilities for ${projectKey || 'project'}`}
                 className="lg:col-span-5"
                 actions={
@@ -411,7 +494,10 @@ export function FindingsView({
                       <button
                         key={vuln.id}
                         type="button"
-                        onClick={() => setSelectedVulnId(vuln.id)}
+                        onClick={() => {
+                          setSelectedVulnId(vuln.id);
+                          setInlineAiFix(null);
+                        }}
                         className={`w-full rounded border p-3 text-left text-xs ${
                           activeVuln?.id === vuln.id
                             ? 'border-[#A3E635]/60 bg-[#1B232D]'
@@ -445,7 +531,11 @@ export function FindingsView({
                         </div>
                         <p className="mt-1.5 font-medium text-[#F8FAFC]">{vuln.title}</p>
                         <p className="mt-1 font-mono text-[10px] text-[#6E7B88]">
-                          {vuln.filePath ? `${vuln.filePath}:${vuln.lineNumber ?? 1}` : vuln.fingerprint}
+                          {vuln.endpointUrl
+                            ? `${vuln.httpMethod ?? 'GET'} ${vuln.endpointUrl}`
+                            : vuln.filePath
+                              ? `${vuln.filePath}:${vuln.lineNumber ?? 1}`
+                              : vuln.fingerprint}
                         </p>
                       </button>
                     ))}
@@ -516,6 +606,23 @@ export function FindingsView({
                       )}
                       <button
                         type="button"
+                        disabled={busy}
+                        onClick={() => void handleGenerateAiFix(activeVuln)}
+                        className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 text-[11px] font-medium text-violet-200 hover:border-violet-400"
+                      >
+                        <Bot className="h-3 w-3" /> AI Fix Error
+                      </button>
+                      {onOpenAiCopilot && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenAiCopilot('chat', activeVuln.id)}
+                          className="rounded border border-[#2B3746] bg-[#151B22] px-2.5 py-1 text-[11px] text-cyan-300 hover:border-cyan-400"
+                        >
+                          Ask AI Chat
+                        </button>
+                      )}
+                      <button
+                        type="button"
                         onClick={onTriggerRetestWorkflow}
                         className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
                       >
@@ -533,12 +640,14 @@ export function FindingsView({
                     </div>
                     <div className="grid gap-2 sm:grid-cols-3">
                       <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                        <span className="text-[#6E7B88]">Location / PURL</span>
+                        <span className="text-[#6E7B88]">Location / Endpoint / PURL</span>
                         <p className="mt-1 break-all text-[#F8FAFC]">
-                          {activeVuln.packagePurl ??
-                            (activeVuln.filePath
-                              ? `${activeVuln.filePath}:${activeVuln.lineNumber ?? 1}`
-                              : '—')}
+                          {activeVuln.endpointUrl
+                            ? `${activeVuln.httpMethod ?? 'GET'} ${activeVuln.endpointUrl}`
+                            : (activeVuln.packagePurl ??
+                              (activeVuln.filePath
+                                ? `${activeVuln.filePath}:${activeVuln.lineNumber ?? 1}`
+                                : '—'))}
                         </p>
                       </div>
                       <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
@@ -549,13 +658,19 @@ export function FindingsView({
                       </div>
                       <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
                         <span className="text-[#6E7B88]">Fix Target</span>
-                        <p className="mt-1 text-[#F8FAFC]">{activeVuln.fixedVersion ?? 'Code Fix'}</p>
+                        <p className="mt-1 text-[#F8FAFC]">
+                          {activeVuln.fixedVersion ?? (activeVuln.endpointUrl ? 'HTTP/API Hardening' : 'Code Fix')}
+                        </p>
                       </div>
                     </div>
-                    {activeVuln.codeSnippet && (
+                    {(activeVuln.codeSnippet || activeVuln.evidence) && (
                       <CodeViewer
-                        title={`snippet://${activeVuln.filePath ?? 'source'}:${activeVuln.lineNumber ?? 1}`}
-                        code={activeVuln.codeSnippet}
+                        title={
+                          activeVuln.codeSnippet
+                            ? `snippet://${activeVuln.filePath ?? 'source'}:${activeVuln.lineNumber ?? 1}`
+                            : `evidence://${activeVuln.httpMethod ?? 'GET'}`
+                        }
+                        code={activeVuln.codeSnippet ?? (activeVuln.evidence as string)}
                       />
                     )}
                     {activeVuln.remediation && (
@@ -566,6 +681,7 @@ export function FindingsView({
                         <p className="mt-1 text-[#CBD5E1]">{activeVuln.remediation}</p>
                       </div>
                     )}
+                    {inlineAiFix && renderInlineAiFixCard(inlineAiFix)}
                   </div>
                 </Panel>
               )}

@@ -6,8 +6,11 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -26,9 +29,19 @@ public class RedisStateService {
     private static final String REVOKED_TOKEN_PREFIX = "sentinelx:jwt:revoked:";
 
     private final StringRedisTemplate redisTemplate;
+    private final boolean failClosedOnRedisError;
+    private final ConcurrentHashMap<String, Instant> localRevokedJtis = new ConcurrentHashMap<>();
 
     public RedisStateService(StringRedisTemplate redisTemplate) {
+        this(redisTemplate, false);
+    }
+
+    @Autowired
+    public RedisStateService(
+            StringRedisTemplate redisTemplate,
+            @Value("${sentinelx.auth.fail-closed-on-redis-error:false}") boolean failClosedOnRedisError) {
         this.redisTemplate = redisTemplate;
+        this.failClosedOnRedisError = failClosedOnRedisError;
     }
 
     public void cacheValue(String key, String value) {
@@ -79,10 +92,16 @@ public class RedisStateService {
         if (jti == null || jti.isBlank() || ttl.isNegative() || ttl.isZero()) {
             return;
         }
+        Instant now = Instant.now();
+        if (localRevokedJtis.size() > 1024) {
+            localRevokedJtis.entrySet().removeIf(entry -> entry.getValue().isBefore(now));
+        }
+        localRevokedJtis.put(jti, now.plus(ttl));
         try {
             redisTemplate.opsForValue().set(REVOKED_TOKEN_PREFIX + jti, "REVOKED", ttl);
         } catch (RuntimeException ex) {
-            log.warn("Redis token revocation unavailable for jti {}: {}", jti, ex.getMessage());
+            log.warn("Redis token revocation unavailable for jti {} (kept in local fallback): {}",
+                    jti, ex.getMessage());
         }
     }
 
@@ -90,11 +109,18 @@ public class RedisStateService {
         if (jti == null || jti.isBlank()) {
             return false;
         }
+        Instant localExpiry = localRevokedJtis.get(jti);
+        if (localExpiry != null) {
+            if (localExpiry.isAfter(Instant.now())) {
+                return true;
+            }
+            localRevokedJtis.remove(jti, localExpiry);
+        }
         try {
             return Boolean.TRUE.equals(redisTemplate.hasKey(REVOKED_TOKEN_PREFIX + jti));
         } catch (RuntimeException ex) {
-            log.debug("Redis revocation check unavailable: {}", ex.getMessage());
-            return false;
+            log.warn("Redis revocation check unavailable for jti {}: {}", jti, ex.getMessage());
+            return failClosedOnRedisError;
         }
     }
 

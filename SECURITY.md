@@ -18,4 +18,10 @@ SentinelX operates as a self-service developer QA and cybersecurity testing plat
    - Mutate original digital forensics evidence files.
 
 ## Reporting Security Issues
-Do not open public issues with live exploits or credentials. Report security flaws responsibly via private maintainer channels.
+Do not open public issues with live exploits, proof-of-concept payloads against third-party systems, or real credentials.
+
+Report suspected vulnerabilities privately using:
+- **GitHub Security Advisories:** Open a private report via **Security -> Advisories -> Report a vulnerability** in this repository.
+- **Maintainer Security Contact:** Email `security@sentinelx.local` (replace with your deployment/org security mailbox when hosting a downstream fork) with reproduction steps, affected component, and impact assessment.
+
+We acknowledge vulnerability reports within 72 hours and coordinate patch release and credit prior to public disclosure.

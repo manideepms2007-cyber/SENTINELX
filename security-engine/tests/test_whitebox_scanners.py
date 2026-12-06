@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import json
 import os
 import subprocess
 import threading
@@ -10,12 +11,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sentinelx_security.app import app
+from sentinelx_security.app import DEFAULT_WORKER_DEV_TOKEN, app
 from sentinelx_security.repo_ingestion import IngestedRepository, RepoIngestionSpec
 from sentinelx_security.scanners import run_whitebox_scanners
 from sentinelx_security.scope_guard import ScopeViolationError
 
-client = TestClient(app)
+client = TestClient(app, headers={"X-SentinelX-Worker-Token": DEFAULT_WORKER_DEV_TOKEN})
 
 
 def _create_sample_repo_tree(root: Path) -> None:
@@ -209,3 +210,181 @@ def test_whitebox_endpoint_clones_real_git_repo_over_http(tmp_path: Path) -> Non
                 assert len(res["payload_sha256"]) == 64
         finally:
             httpd.shutdown()
+
+
+def test_expanded_sast_sca_and_secret_rules(tmp_path: Path) -> None:
+    (tmp_path / "net.py").write_text(
+        "\n".join(
+            [
+                "import jwt, requests",
+                "requests.get('https://internal.local/health', verify=False)",
+                "jwt.decode(tok, options={'verify_signature': False})",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "runner.ts").write_text(
+        "import { exec } from 'child_process';\nexec('ls');\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "main.tf").write_text(
+        'cidr_blocks = ["0.0.0.0/0"]\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "requirements.txt").write_text("jinja2==3.1.2\n", encoding="utf-8")
+    fake_gcp = "AIzaSy" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q"
+    (tmp_path / "creds.yml").write_text(
+        f'GCP_KEY: "{fake_gcp}"\nDB_URL: "postgresql://app:s3cr3tPass123@db.local:5432/app"\n',
+        encoding="utf-8",
+    )
+
+    results = run_whitebox_scanners(tmp_path, prefer_cli=False)
+    by_scanner = {r.scanner: r for r in results}
+
+    semgrep_rules = {f.rule_id for f in by_scanner["SEMGREP"].findings}
+    assert "python.requests.security.disabled-cert-validation" in semgrep_rules
+    assert "python.jwt.security.unverified-signature-decode" in semgrep_rules
+    assert "javascript.lang.security.child-process-exec" in semgrep_rules
+    assert "terraform.aws.security.open-cidr-ingress" in semgrep_rules
+
+    trivy_cves = {f.rule_id for f in by_scanner["TRIVY"].findings}
+    assert "CVE-2024-34064" in trivy_cves
+
+    secret_rules = {f.rule_id for f in by_scanner["GITLEAKS"].findings}
+    assert "gitleaks.gcp-api-key" in secret_rules
+    assert "gitleaks.db-connection-credentials" in secret_rules
+    for finding in by_scanner["GITLEAKS"].findings:
+        assert fake_gcp not in finding.description
+        assert "s3cr3tPass123" not in finding.description
+
+
+def test_additional_multilang_sca_and_cloud_secret_rules(tmp_path: Path) -> None:
+    (tmp_path / "RepoDao.java").write_text(
+        "\n".join(
+            [
+                "public class RepoDao {",
+                "  Object run(java.sql.Statement st, String u, java.io.InputStream inp)"
+                " throws Exception {",
+                '    st.executeQuery("SELECT * FROM users WHERE name = \'" + u + "\'");',
+                "    return new ObjectInputStream(inp);",
+                "  }",
+                "}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "client.js").write_text(
+        "\n".join(
+            [
+                "const opts = { rejectUnauthorized: false };",
+                "const fn = new Function('return 1');",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docker-compose.yml").write_text(
+        "services:\n  api:\n    network_mode: host\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "requirements.txt").write_text("aiohttp==3.9.1\n", encoding="utf-8")
+    (tmp_path / "package.json").write_text(
+        '{"name": "app", "dependencies": {"serialize-javascript": "2.1.0", "ws": "8.16.0"}}\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "pom.xml").write_text(
+        """<project><dependencies>
+          <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-web</artifactId>
+            <version>6.2.0</version>
+          </dependency>
+        </dependencies></project>""",
+        encoding="utf-8",
+    )
+    fake_hf = "hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+    fake_sg = "SG." + "abcdefghijklmnop" + "." + "qrstuvwxyz123456"
+    fake_az = (
+        "DefaultEndpointsProtocol=https;AccountName=demo;"
+        "AccountKey=AbCdEfGhIjKlMnOpQrStUvWxYz012345=="
+    )
+    (tmp_path / "tokens.yml").write_text(
+        f'HF_TOKEN: "{fake_hf}"\nSG_KEY: "{fake_sg}"\nAZURE: "{fake_az}"\n',
+        encoding="utf-8",
+    )
+
+    results = run_whitebox_scanners(tmp_path, prefer_cli=False)
+    by_scanner = {r.scanner: r for r in results}
+
+    semgrep_rules = {f.rule_id for f in by_scanner["SEMGREP"].findings}
+    assert "java.lang.security.audit.sqli-formatted-statement" in semgrep_rules
+    assert "java.lang.security.deserialization.objectinputstream" in semgrep_rules
+    assert "javascript.node.security.tls-reject-unauthorized-false" in semgrep_rules
+    assert "javascript.lang.security.audit.new-function-eval" in semgrep_rules
+    assert "yaml.docker.security.host-network-mode" in semgrep_rules
+
+    trivy_cves = {f.rule_id for f in by_scanner["TRIVY"].findings}
+    assert "CVE-2024-23334" in trivy_cves
+    assert "CVE-2020-7660" in trivy_cves
+    assert "CVE-2024-37890" in trivy_cves
+    assert "CVE-2024-38821" in trivy_cves
+
+    secret_rules = {f.rule_id for f in by_scanner["GITLEAKS"].findings}
+    assert "gitleaks.huggingface-token" in secret_rules
+    assert "gitleaks.sendgrid-api-key" in secret_rules
+    assert "gitleaks.azure-storage-connection" in secret_rules
+    for finding in by_scanner["GITLEAKS"].findings:
+        assert fake_hf not in finding.description
+        assert fake_sg not in finding.description
+        assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345==" not in finding.description
+
+
+def test_whitebox_profiles_and_lockfile_fallback_metadata(tmp_path: Path) -> None:
+    (tmp_path / "ui.tsx").write_text(
+        "export const Bad = () => <div dangerouslySetInnerHTML={{__html: 'x'}} />;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "app.py").write_text("eval('2+2')\n", encoding="utf-8")
+    (tmp_path / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "name": "sample",
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/lodash": {"version": "4.17.20"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "uv.lock").write_text(
+        'version = 1\n\n[[package]]\nname = "urllib3"\nversion = "1.26.17"\n',
+        encoding="utf-8",
+    )
+
+    passive_results = {
+        r.scanner: r for r in run_whitebox_scanners(tmp_path, profile="PASSIVE", prefer_cli=True)
+    }
+    safe_results = {
+        r.scanner: r for r in run_whitebox_scanners(tmp_path, profile="SAFE", prefer_cli=False)
+    }
+
+    passive_rules = {f.rule_id for f in passive_results["SEMGREP"].findings}
+    safe_rules = {f.rule_id for f in safe_results["SEMGREP"].findings}
+    assert "python.lang.security.audit.eval-exec-detected" in passive_rules
+    assert "javascript.browser.security.dom-xss-sink" not in passive_rules
+    assert "javascript.browser.security.dom-xss-sink" in safe_rules
+
+    trivy_res = passive_results["TRIVY"]
+    assert trivy_res.fallback_used is True
+    assert trivy_res.fallback_reason is not None and "PASSIVE" in trivy_res.fallback_reason
+    assert trivy_res.advisory_db_version == "2026.12.05-30cve-offline-fallback"
+    dep_names = {d.name for d in trivy_res.dependencies}
+    assert "lodash" in dep_names
+    assert "urllib3" in dep_names
+    cves = {f.rule_id for f in trivy_res.findings}
+    assert "CVE-2021-23337" in cves
+    assert "CVE-2023-45803" in cves
+

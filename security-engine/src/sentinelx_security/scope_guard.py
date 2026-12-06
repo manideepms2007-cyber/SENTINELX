@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,47 +31,95 @@ BLOCKED_METADATA_HOSTS = frozenset(
         "::",
         "metadata.google.internal",
         "metadata.azure.internal",
+        "metadata.tencentyun.com",
     }
 )
 
+_HEX_OR_INT_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)$", re.IGNORECASE)
+_DEFAULT_SCHEME_PORTS = {"http": 80, "https": 443}
+
+
+def _effective_port(scheme: str, explicit_port: int | None) -> int | None:
+    if explicit_port is not None:
+        return explicit_port
+    return _DEFAULT_SCHEME_PORTS.get(scheme.lower())
+
+
+def _is_blocked_ip_literal(host: str) -> str | None:
+    stripped = host.strip().lower().strip("[]")
+    if stripped in BLOCKED_METADATA_HOSTS or stripped.startswith("169.254."):
+        return f"Blocked cloud metadata or unspecified target host '{host}'"
+    if _HEX_OR_INT_HOST.match(stripped):
+        return f"Blocked obfuscated numeric host '{host}'"
+    try:
+        ip_obj = ipaddress.ip_address(stripped)
+    except ValueError:
+        return None
+    candidates = [ip_obj]
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        candidates.append(ip_obj.ipv4_mapped)
+    for addr in candidates:
+        if addr.is_unspecified or addr.is_link_local or addr.is_multicast:
+            return f"Blocked non-routable/metadata IP address '{host}'"
+    return None
+
 
 class AllowlistGuard:
-    """Validates target URLs/hosts against an explicit set of authorized lab hosts."""
+    """Validates target URLs/origins against an explicit set of authorized targets."""
 
     DEFAULT_HOSTS = frozenset({"localhost", "127.0.0.1", "juice-shop", "sentinelx-backend"})
 
-    def __init__(self, allowed_hosts: set[str] | frozenset[str] | None = None) -> None:
-        hosts = allowed_hosts if allowed_hosts is not None else self.DEFAULT_HOSTS
+    def __init__(
+        self,
+        allowed_hosts: set[str] | frozenset[str] | None = None,
+        allowed_origins: set[tuple[str, str, int | None]]
+        | frozenset[tuple[str, str, int | None]]
+        | None = None,
+    ) -> None:
+        if allowed_hosts is None and allowed_origins is None:
+            hosts = self.DEFAULT_HOSTS
+            origins: set[tuple[str, str, int | None]] = set()
+        else:
+            hosts = allowed_hosts or frozenset()
+            origins = set(allowed_origins or ())
         self._allowed_hosts = frozenset(
             host.strip().lower() for host in hosts if host and host.strip()
         )
+        self._allowed_origins = frozenset(origins)
 
     @classmethod
     def from_json_file(cls, path: Path) -> AllowlistGuard:
         data = json.loads(path.read_text(encoding="utf-8"))
         hosts = set(data.get("allowed_hosts", []))
-        return cls(hosts)
+        return cls(allowed_hosts=hosts)
 
     @classmethod
     def from_authorized_targets(cls, targets: Iterable[str]) -> AllowlistGuard:
         hosts: set[str] = set()
+        origins: set[tuple[str, str, int | None]] = set()
         for entry in targets:
             cleaned = (entry or "").strip()
             if not cleaned:
                 continue
             if "://" in cleaned:
-                parsed = urlparse(cleaned)
-                if parsed.hostname:
-                    hosts.add(parsed.hostname.lower())
+                try:
+                    parsed = urlparse(cleaned)
+                    scheme = parsed.scheme.lower()
+                    host = (parsed.hostname or "").lower()
+                    port = _effective_port(scheme, parsed.port)
+                except ValueError:
+                    continue
+                if scheme in _DEFAULT_SCHEME_PORTS and host:
+                    origins.add((scheme, host, port))
             else:
                 hosts.add(cleaned.lower())
-        return cls(hosts)
+        return cls(allowed_hosts=hosts, allowed_origins=origins)
 
     def validate(self, target: str) -> ScopeValidationResult:
         raw = target.strip()
         try:
             parsed = urlparse(raw)
-            _ = parsed.port
+            explicit_port = parsed.port
         except ValueError as exc:
             return ScopeValidationResult(
                 target=target,
@@ -78,7 +128,8 @@ class AllowlistGuard:
                 reason=f"Malformed target URL or port: {exc}",
             )
 
-        if parsed.scheme not in {"http", "https"}:
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in _DEFAULT_SCHEME_PORTS:
             return ScopeValidationResult(
                 target=target,
                 authorized=False,
@@ -101,25 +152,30 @@ class AllowlistGuard:
                 host=None,
                 reason="Missing target hostname",
             )
-        if host in BLOCKED_METADATA_HOSTS or host.startswith("169.254."):
+
+        blocked_reason = _is_blocked_ip_literal(host)
+        if blocked_reason is not None:
             return ScopeValidationResult(
                 target=target,
                 authorized=False,
                 host=host,
-                reason=f"Blocked cloud metadata or unspecified target host '{host}'",
+                reason=blocked_reason,
             )
-        if host not in self._allowed_hosts:
+
+        origin_key = (scheme, host, _effective_port(scheme, explicit_port))
+        if origin_key in self._allowed_origins or host in self._allowed_hosts:
             return ScopeValidationResult(
                 target=target,
-                authorized=False,
+                authorized=True,
                 host=host,
-                reason=f"Target host '{host}' is not on the authorized allowlist",
+                reason="Authorized local or explicitly allowlisted target",
             )
+
         return ScopeValidationResult(
             target=target,
-            authorized=True,
+            authorized=False,
             host=host,
-            reason="Authorized local or explicitly allowlisted target",
+            reason=f"Target '{scheme}://{host}:{origin_key[2]}' is not on the authorized allowlist",
         )
 
     def assert_authorized(self, target: str) -> ScopeValidationResult:

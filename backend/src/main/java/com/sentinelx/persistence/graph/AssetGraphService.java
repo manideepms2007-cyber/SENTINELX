@@ -96,9 +96,17 @@ public class AssetGraphService {
         String cypher = """
                 MATCH (app:Application {projectKey: $projectKey})
                 OPTIONAL MATCH (app)-[:EXPOSES]->(asset:Asset)
-                OPTIONAL MATCH (asset)-[:HAS_VULNERABILITY]->(v:Vulnerability)
-                OPTIONAL MATCH (app)-[:USES_DEPENDENCY]->(d:Dependency)
-                DETACH DELETE app, asset, v, d
+                WITH app, collect(DISTINCT asset) AS assets
+                DETACH DELETE app
+                FOREACH (a IN assets | DETACH DELETE a)
+                WITH 1 AS ignored
+                OPTIONAL MATCH (v:Vulnerability)
+                WHERE NOT ()-[:HAS_VULNERABILITY|AFFECTED_BY]->(v)
+                DETACH DELETE v
+                WITH 1 AS ignored2
+                OPTIONAL MATCH (d:Dependency)
+                WHERE NOT ()-[:USES_DEPENDENCY]->(d)
+                DETACH DELETE d
                 """;
         neo4jClient.query(cypher).bind(projectKey).to("projectKey").run();
     }

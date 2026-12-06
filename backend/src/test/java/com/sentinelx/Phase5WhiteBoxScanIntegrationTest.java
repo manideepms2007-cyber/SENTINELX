@@ -63,6 +63,7 @@ class Phase5WhiteBoxScanIntegrationTest {
 
     private static HttpServer mockWorkerServer;
     private static final AtomicReference<String> LAST_CORR_ID = new AtomicReference<>();
+    private static final AtomicReference<String> LAST_VERIFY_TOKEN = new AtomicReference<>();
 
     @DynamicPropertySource
     static void registerWorkerProperties(DynamicPropertyRegistry registry) throws IOException {
@@ -106,10 +107,24 @@ class Phase5WhiteBoxScanIntegrationTest {
                 .build();
 
         try {
+            mockWorkerServer.removeContext("/sentinelx/sample-vuln-app/.sentinelx-verify");
+        } catch (IllegalArgumentException ignored) {
+            // Context not yet registered.
+        }
+        try {
             mockWorkerServer.removeContext("/api/v1/scans/whitebox");
         } catch (IllegalArgumentException ignored) {
             // Context not yet registered on first test invocation.
         }
+        mockWorkerServer.createContext("/sentinelx/sample-vuln-app/.sentinelx-verify", exchange -> {
+            String proofToken = LAST_VERIFY_TOKEN.get();
+            byte[] bytes = (proofToken == null ? "" : proofToken).getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "text/plain");
+            exchange.sendResponseHeaders(proofToken == null ? 404 : 200, bytes.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(bytes);
+            }
+        });
         mockWorkerServer.createContext("/api/v1/scans/whitebox", exchange -> {
             LAST_CORR_ID.set(exchange.getRequestHeaders().getFirst("X-Correlation-ID"));
             String payloadJson = """
@@ -282,14 +297,16 @@ class Phase5WhiteBoxScanIntegrationTest {
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.errorCode").value("SCOPE_VIOLATION"));
 
+            String repoUrl = "http://127.0.0.1:" + mockWorkerServer.getAddress().getPort()
+                    + "/sentinelx/sample-vuln-app";
             MvcResult assetRes = mockMvc.perform(post("/api/v1/projects/" + projectKey + "/assets")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(objectMapper.writeValueAsString(Map.of(
                                     "name", "Sample Vuln Repo",
                                     "assetType", "REPOSITORY",
-                                    "baseUrlOrHost", "https://github.com/sentinelx/sample-vuln-app",
-                                    "repositoryUrl", "https://github.com/sentinelx/sample-vuln-app",
+                                    "baseUrlOrHost", repoUrl,
+                                    "repositoryUrl", repoUrl,
                                     "verificationMethod", "GITHUB_APP",
                                     "criticality", "HIGH"))))
                     .andExpect(status().isCreated())
@@ -304,6 +321,7 @@ class Phase5WhiteBoxScanIntegrationTest {
                     .andExpect(status().isOk())
                     .andReturn();
             String token = readData(chalRes).get("verificationToken").asText();
+            LAST_VERIFY_TOKEN.set(token);
 
             mockMvc.perform(post("/api/v1/projects/" + projectKey + "/assets/" + assetId + "/verify")
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)

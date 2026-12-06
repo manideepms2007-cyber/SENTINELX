@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.Test;
 
 class Phase4ApiAndPerfRunnerTest {
@@ -18,18 +20,23 @@ class Phase4ApiAndPerfRunnerTest {
     void probesAuthorizedEndpointsAndRejectsOutOfScopeHosts() throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/ok", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] body = "{\"status\":\"UP\"}".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
         });
         server.createContext("/err", exchange -> {
+            exchange.getRequestBody().readAllBytes();
             byte[] body = "{\"error\":\"boom\"}".getBytes(StandardCharsets.UTF_8);
             exchange.sendResponseHeaders(500, body.length);
-            exchange.getResponseBody().write(body);
-            exchange.close();
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();

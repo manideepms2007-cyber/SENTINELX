@@ -11,6 +11,8 @@ name: sentinelx
 networks:
   sentinelx-net:
     driver: bridge
+  sentinelx-lab-net:
+    driver: bridge
 
 volumes:
   sentinelx_pg_data:
@@ -36,7 +38,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-sentinelx_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sentinelx_dev_pass}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - sentinelx_pg_data:/var/lib/postgresql/data
     networks:
@@ -62,11 +64,11 @@ services:
       - --maxmemory
       - 96mb
       - --maxmemory-policy
-      - allkeys-lru
+      - noeviction
       - --requirepass
       - ${REDIS_PASSWORD:-sentinelx_redis_pass}
     ports:
-      - "${REDIS_PORT:-6379}:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
     volumes:
       - sentinelx_redis_data:/data
     networks:
@@ -91,7 +93,7 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-sentinelx_mongo_pass}
       MONGO_INITDB_DATABASE: ${MONGO_DB:-sentinelx_evidence}
     ports:
-      - "${MONGO_PORT:-27017}:27017"
+      - "127.0.0.1:${MONGO_PORT:-27017}:27017"
     volumes:
       - sentinelx_mongo_data:/data/db
     networks:
@@ -117,12 +119,17 @@ services:
       NEO4J_server_memory_heap_max__size: "256m"
       NEO4J_server_memory_pagecache_size: "128m"
     ports:
-      - "${NEO4J_HTTP_PORT:-7474}:7474"
-      - "${NEO4J_BOLT_PORT:-7687}:7687"
+      - "127.0.0.1:${NEO4J_HTTP_PORT:-7474}:7474"
+      - "127.0.0.1:${NEO4J_BOLT_PORT:-7687}:7687"
     volumes:
       - sentinelx_neo4j_data:/data
     networks:
       - sentinelx-net
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u ${NEO4J_USER:-neo4j} -p ${NEO4J_PASSWORD:-sentinelx_neo4j_pass} \"RETURN 1\" >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
 
   # ----------------------------------------------------------------------------
   # Profile: events (Apache Kafka Single-Node KRaft - Phase 10)
@@ -146,7 +153,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_HEAP_OPTS: "-Xms192m -Xmx320m"
     ports:
-      - "${KAFKA_PORT:-9092}:9092"
+      - "127.0.0.1:${KAFKA_PORT:-9092}:9092"
     volumes:
       - sentinelx_kafka_data:/tmp/kraft-combined-logs
     networks:
@@ -162,9 +169,14 @@ services:
     restart: unless-stopped
     mem_limit: 256m
     ports:
-      - "${JUICE_SHOP_PORT:-3001}:3000"
+      - "127.0.0.1:${JUICE_SHOP_PORT:-3001}:3000"
     networks:
-      - sentinelx-net
+      - sentinelx-lab-net
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   owasp-zap:
     image: ghcr.io/zaproxy/zaproxy:stable
@@ -182,13 +194,18 @@ services:
       - -config
       - "api.key=${ZAP_API_KEY:-sentinelx-local-zap-key}"
       - -config
-      - "api.addrs.addr.name=.*"
+      - "api.addrs.addr.name=^(127\\.0\\.0\\.1|localhost|sentinelx-zap|owasp-zap|host\\.docker\\.internal)$"
       - -config
       - "api.addrs.addr.regex=true"
     ports:
-      - "${ZAP_PORT:-8090}:8090"
+      - "127.0.0.1:${ZAP_PORT:-8090}:8090"
     networks:
-      - sentinelx-net
+      - sentinelx-lab-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS \"http://127.0.0.1:8090/JSON/core/view/version/?apikey=${ZAP_API_KEY:-sentinelx-local-zap-key}\" >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
 
   # ----------------------------------------------------------------------------
   # Profile: monitoring (Prometheus & Grafana)
@@ -203,7 +220,7 @@ services:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - sentinelx_prometheus_data:/prometheus
     ports:
-      - "${PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
     networks:
       - sentinelx-net
 
@@ -219,7 +236,7 @@ services:
     volumes:
       - sentinelx_grafana_data:/var/lib/grafana
     ports:
-      - "${GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${GRAFANA_PORT:-3000}:3000"
     networks:
       - sentinelx-net
 

@@ -83,6 +83,54 @@ export function AssessmentsView({
     return 2000;
   }
 
+  function dastProfileForIntensity(level: 'BASIC' | 'STANDARD' | 'COMPREHENSIVE') {
+    if (level === 'BASIC') return 'PASSIVE' as const;
+    if (level === 'COMPREHENSIVE') return 'STANDARD' as const;
+    return 'SAFE' as const;
+  }
+
+  async function executeAssessmentPipeline(
+    assessmentKey: string,
+    mode: AssessmentMode,
+    hasRepo: boolean,
+    categories: string[],
+    prefixLabel: string,
+  ) {
+    if (mode === 'WHITE_BOX') {
+      const sec = await sentinelApi.executeSecurity(token, assessmentKey, { profile: 'SAFE' });
+      onStatus(
+        `${prefixLabel} WHITE_BOX ${assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
+      );
+      return;
+    }
+
+    const qa = await sentinelApi.executeQa(token, assessmentKey, {
+      p95BudgetMs: budgetForIntensity(intensity),
+      captureScreenshot: true,
+      enableBrowserCapture: true,
+    });
+    const notes: string[] = [];
+    const wantsDast = categories.some(
+      (c) => c === 'SECURITY_TESTING' || c === 'API_TESTING' || c === 'CONFIGURATION_TESTING',
+    );
+    if (wantsDast) {
+      const dast = await sentinelApi.executeDast(token, assessmentKey, {
+        profile: dastProfileForIntensity(intensity),
+      });
+      notes.push(
+        `${dast.dastCount ?? 0} DAST / ${dast.apiSecurityCount ?? 0} API finding(s)`,
+      );
+    }
+    if (mode === 'FULL' && hasRepo) {
+      const sec = await sentinelApi.executeSecurity(token, assessmentKey, { profile: 'SAFE' });
+      notes.push(`${sec.vulnerabilities?.length ?? 0} white-box finding(s)`);
+    }
+    const suffix = notes.length > 0 ? ` · ${notes.join(' · ')}` : '';
+    onStatus(
+      `${prefixLabel} ${mode} ${assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)${suffix}`,
+    );
+  }
+
   async function runQaOnAssessment(assessmentKey: string) {
     setBusy(true);
     try {
@@ -97,6 +145,23 @@ export function AssessmentsView({
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA execution failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runDastOnAssessment(assessmentKey: string) {
+    setBusy(true);
+    try {
+      const dast = await sentinelApi.executeDast(token, assessmentKey, {
+        profile: dastProfileForIntensity(intensity),
+      });
+      await onRefresh();
+      onStatus(
+        `Completed Phase 6 DAST/API scan for ${assessmentKey}: ${dast.dastCount ?? 0} OWASP ZAP, ${dast.apiSecurityCount ?? 0} API Security finding(s)`,
+      );
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'DAST scan failed');
     } finally {
       setBusy(false);
     }
@@ -124,38 +189,21 @@ export function AssessmentsView({
     let createdPersisted = false;
     try {
       const targetAsset = assets.find((a) => String(a.id) === effectiveAssetId);
+      const cats = fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories;
       const created = await sentinelApi.createAssessment(token, projectKey, {
         assetId: Number(effectiveAssetId),
         mode: effectiveMode,
         fullAssessment,
-        categories: fullAssessment ? [...TESTING_CATEGORIES] : selectedCategories,
+        categories: cats,
       });
       createdPersisted = true;
-
-      if (effectiveMode === 'WHITE_BOX') {
-        const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
-          profile: 'SAFE',
-        });
-        onStatus(
-          `Completed WHITE_BOX assessment ${created.assessmentKey}: ${sec.sastCount} SAST, ${sec.scaCount} SCA, ${sec.secretsCount} Secret finding(s)`,
-        );
-      } else {
-        const qa = await sentinelApi.executeQa(token, created.assessmentKey, {
-          p95BudgetMs: budgetForIntensity(intensity),
-          captureScreenshot: true,
-          enableBrowserCapture: true,
-        });
-        let secNote = '';
-        if (effectiveMode === 'FULL' && targetAsset?.repositoryUrl) {
-          const sec = await sentinelApi.executeSecurity(token, created.assessmentKey, {
-            profile: 'SAFE',
-          });
-          secNote = ` · ${sec.vulnerabilities?.length ?? 0} security finding(s)`;
-        }
-        onStatus(
-          `Completed ${created.mode} assessment ${created.assessmentKey}: ${qa.passedCount} passed, ${qa.failedCount} failed (${qa.totalDurationMs}ms)${secNote}`,
-        );
-      }
+      await executeAssessmentPipeline(
+        created.assessmentKey,
+        created.mode,
+        Boolean(targetAsset?.repositoryUrl),
+        created.categories,
+        'Completed',
+      );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Launch failed');
     } finally {
@@ -172,30 +220,13 @@ export function AssessmentsView({
     try {
       const retest = await sentinelApi.retestAssessment(token, assessmentKey);
       retestPersisted = true;
-      if (retest.mode === 'WHITE_BOX') {
-        const sec = await sentinelApi.executeSecurity(token, retest.assessmentKey, {
-          profile: 'SAFE',
-        });
-        onStatus(
-          `Completed white-box retest ${retest.assessmentKey} (parent ${assessmentKey}): ${sec.vulnerabilities?.length ?? 0} finding(s)`,
-        );
-      } else {
-        const qa = await sentinelApi.executeQa(token, retest.assessmentKey, {
-          p95BudgetMs: budgetForIntensity(intensity),
-          captureScreenshot: true,
-          enableBrowserCapture: true,
-        });
-        let secNote = '';
-        if (retest.mode === 'FULL' && retest.repositoryUrl) {
-          const sec = await sentinelApi.executeSecurity(token, retest.assessmentKey, {
-            profile: 'SAFE',
-          });
-          secNote = ` · ${sec.vulnerabilities?.length ?? 0} security finding(s)`;
-        }
-        onStatus(
-          `Completed retest ${retest.assessmentKey} (parent ${assessmentKey}): ${qa.passedCount} passed, ${qa.failedCount} failed${secNote}`,
-        );
-      }
+      await executeAssessmentPipeline(
+        retest.assessmentKey,
+        retest.mode,
+        Boolean(retest.repositoryUrl),
+        retest.categories,
+        `Completed retest (parent ${assessmentKey})`,
+      );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Retest failed');
     } finally {
@@ -289,24 +320,34 @@ export function AssessmentsView({
             </div>
 
             {selectedAsset && (
-              <p className="font-mono text-[11px] text-[#8B98A5]">
-                Target capabilities:{' '}
-                <span className="text-[#CBD5E1]">{selectedAsset.assetType}</span>
-                {selectedAsset.repositoryUrl ? (
-                  <>
-                    {' · '}
-                    <span className="text-[#A3E635]">
-                      Repo linked ({selectedAsset.repositoryUrl})
+              <div className="space-y-1 font-mono text-[11px] text-[#8B98A5]">
+                <p>
+                  Target capabilities:{' '}
+                  <span className="text-[#CBD5E1]">{selectedAsset.assetType}</span>
+                  {selectedAsset.repositoryUrl ? (
+                    <>
+                      {' · '}
+                      <span className="text-[#A3E635]">
+                        Repo linked ({selectedAsset.repositoryUrl})
+                      </span>
+                    </>
+                  ) : effectiveMode === 'WHITE_BOX' ? (
+                    <span className="text-rose-300">
+                      {' · '}Add a repositoryUrl on this asset to execute WHITE_BOX SAST/SCA scans.
                     </span>
-                  </>
-                ) : effectiveMode === 'WHITE_BOX' ? (
-                  <span className="text-rose-300">
-                    {' · '}Add a repositoryUrl on this asset to execute WHITE_BOX SAST/SCA scans.
-                  </span>
-                ) : (
-                  <span>{' · '}No repositoryUrl attached (runs Phase 4 QA checks only).</span>
+                  ) : (
+                    <span>
+                      {' · '}No repositoryUrl attached (runs Phase 4 QA + Phase 6 OWASP ZAP / API
+                      Security checks).
+                    </span>
+                  )}
+                </p>
+                {!selectedAsset.authorized && (
+                  <p className="text-amber-300">
+                    Pending verification: verify target ownership in Targets before launching.
+                  </p>
                 )}
-              </p>
+              </div>
             )}
 
             <div className="rounded border border-[#1F2833] bg-[#10151B] p-3">
@@ -431,6 +472,16 @@ export function AssessmentsView({
                             className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-300 hover:bg-cyan-500/20"
                           >
                             <Play className="h-3 w-3" /> Run QA
+                          </button>
+                        )}
+                        {canRun && run.mode !== 'WHITE_BOX' && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runDastOnAssessment(run.assessmentKey)}
+                            className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/10 px-2 py-1 text-[11px] font-medium text-violet-300 hover:bg-violet-500/20"
+                          >
+                            <ShieldAlert className="h-3 w-3" /> Run DAST
                           </button>
                         )}
                         {canRun && run.repositoryUrl && run.mode !== 'BLACK_BOX' && (

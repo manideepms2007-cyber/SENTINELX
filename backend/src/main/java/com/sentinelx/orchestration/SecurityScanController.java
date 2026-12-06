@@ -2,6 +2,7 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.authentication.SentinelUserPrincipal;
 import com.sentinelx.common.ApiResponse;
+import com.sentinelx.orchestration.dto.SecurityScanDtos.ExecuteDastScanRequest;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ExecuteSecurityScanRequest;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ScanSummary;
 import com.sentinelx.orchestration.dto.SecurityScanDtos.ScannerRawEvidenceResponse;
@@ -40,6 +41,16 @@ public class SecurityScanController {
             @AuthenticationPrincipal SentinelUserPrincipal principal,
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(securityScanService.executeSecurityScan(
+                assessmentKey, request, principal, servletRequest.getRemoteAddr()));
+    }
+
+    @PostMapping("/assessments/{assessmentKey}/execute-dast")
+    public ApiResponse<SecurityScanResultResponse> executeDastScan(
+            @PathVariable String assessmentKey,
+            @Valid @RequestBody(required = false) ExecuteDastScanRequest request,
+            @AuthenticationPrincipal SentinelUserPrincipal principal,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(securityScanService.executeDastScan(
                 assessmentKey, request, principal, servletRequest.getRemoteAddr()));
     }
 

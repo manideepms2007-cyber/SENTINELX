@@ -28,7 +28,7 @@ interface TargetsViewProps {
   canEditScope: boolean;
   isAdmin: boolean;
   globalSearch: string;
-  onRefresh: () => Promise<void>;
+  onRefresh: (overrides?: { orgSlug?: string; projectKey?: string }) => Promise<void>;
   onStatus: (message: string) => void;
   onError: (message: string) => void;
 }
@@ -100,8 +100,8 @@ export function TargetsView({
         : await sentinelApi.createProject(token, payload);
       setProjectKey('');
       setProjectName('');
-      await onRefresh();
       onSelectProject(created.projectKey);
+      await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: created.projectKey });
       onStatus(`Created project ${created.projectKey}`);
     } catch (err) {
       onError(err instanceof ApiClientError ? err.message : 'Project creation failed');
@@ -137,7 +137,7 @@ export function TargetsView({
       setWizMethod('LOCAL_LAB');
       setWizardStep(1);
       setShowWizard(false);
-      await onRefresh();
+      await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
       onStatus(`Application ${savedName} onboarded as PENDING VERIFICATION / APPROVAL`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Onboarding failed');
@@ -171,7 +171,7 @@ export function TargetsView({
     try {
       await sentinelApi.verifyAssetOwnership(token, selectedProject, assetId, submittedToken);
       setActiveChallenge(null);
-      await onRefresh();
+      await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
       onStatus(`Verified & authorized asset #${assetId}`);
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Verification failed');
@@ -183,7 +183,7 @@ export function TargetsView({
     const ref = (authRefByAsset[assetId] ?? 'AUTH-LAB-2026-001').trim();
     try {
       await sentinelApi.authorizeAsset(token, selectedProject, assetId, ref);
-      await onRefresh();
+      await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
       onStatus(`Admin approved asset #${assetId} (${ref})`);
     } catch (err) {
       onError(err instanceof ApiClientError ? err.message : 'Authorization failed');
@@ -196,7 +196,7 @@ export function TargetsView({
     setRevokeConfirmAsset(null);
     try {
       await sentinelApi.revokeAsset(token, selectedProject, asset.id);
-      await onRefresh();
+      await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
       onStatus(`Revoked authorization for asset #${asset.id}`);
     } catch (err) {
       onError(err instanceof ApiClientError ? err.message : 'Revocation failed');
@@ -213,7 +213,7 @@ export function TargetsView({
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Scope check failed');
     }
-    await onRefresh();
+    await onRefresh({ orgSlug: selectedOrgSlug || undefined, projectKey: selectedProject });
   }
 
   return (
