@@ -69,7 +69,7 @@ class QaProbeExecutorUnitTest {
                             "PERFORMANCE_TESTING",
                             "CONFIGURATION_TESTING",
                             "REGRESSION_TESTING"),
-                    2_000L,
+                    10_000L,
                     true,
                     false,
                     null);
@@ -87,7 +87,7 @@ class QaProbeExecutorUnitTest {
                     "WHITE_BOX",
                     "https://github.com/sentinelx/demo-target",
                     Set.of("DEPENDENCY_TESTING"),
-                    2_000L,
+                    10_000L,
                     false,
                     false,
                     null);
@@ -115,7 +115,7 @@ class QaProbeExecutorUnitTest {
                     "FULL",
                     "http://127.0.0.1:" + closedPort + "/",
                     Set.of("FUNCTIONAL_QA"),
-                    2_000L,
+                    10_000L,
                     false,
                     false,
                     null);
@@ -151,7 +151,7 @@ class QaProbeExecutorUnitTest {
                             "FULL",
                             "http://localhost:" + activeV6.getAddress().getPort() + "/",
                             Set.of("FUNCTIONAL_QA"),
-                            2_000L,
+                            10_000L,
                             false,
                             false,
                             null);

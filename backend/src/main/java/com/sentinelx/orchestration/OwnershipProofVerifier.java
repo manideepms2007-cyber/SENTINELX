@@ -28,8 +28,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class OwnershipProofVerifier {
 
-    private static final int CONNECT_TIMEOUT_MS = 2500;
-    private static final int READ_TIMEOUT_MS = 2500;
+    private static final int CONNECT_TIMEOUT_MS = 5000;
+    private static final int READ_TIMEOUT_MS = 5000;
     private static final int MAX_BODY_BYTES = 8192;
     private static final Set<String> LOOPBACK_HOSTS = Set.of("localhost", "127.0.0.1", "::1");
 

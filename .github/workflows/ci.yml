@@ -69,6 +69,8 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Install local qa-engine modules
+        run: mvn -B -f qa-engine/pom.xml install -DskipTests
       - name: Compile, test, and run Checkstyle
         run: mvn -B -f backend/pom.xml test checkstyle:check
 

@@ -65,6 +65,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.access.AccessDeniedException;
@@ -375,12 +376,20 @@ class TenantAndAssessmentUnitTest {
         AtomicReference<String> servedToken = new AtomicReference<>("");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/.well-known/sentinelx-verification.txt", exchange -> {
-            byte[] data = servedToken.get().getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(servedToken.get().isBlank() ? 404 : 200, data.length);
-            try (OutputStream out = exchange.getResponseBody()) {
-                out.write(data);
+            exchange.getRequestBody().readAllBytes();
+            String tokenVal = servedToken.get();
+            byte[] data = tokenVal.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Connection", "close");
+            if (tokenVal.isBlank()) {
+                exchange.sendResponseHeaders(404, -1);
+            } else {
+                exchange.sendResponseHeaders(200, data.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(data);
+                }
             }
         });
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
 
         try {
