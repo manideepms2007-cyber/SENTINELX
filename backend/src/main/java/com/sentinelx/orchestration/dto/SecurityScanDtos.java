@@ -86,7 +86,47 @@ public final class SecurityScanDtos {
             String remediation,
             boolean humanVerified,
             Instant detectedAt,
-            Instant updatedAt) {
+            Instant updatedAt,
+            String reachabilityStatus,
+            BigDecimal epssScore,
+            boolean inCisaKev,
+            BigDecimal aspmRiskScore,
+            String aspmPriorityTier) {
+
+        public VulnerabilitySummary(
+                Long id,
+                String projectKey,
+                Long assetId,
+                Long scanId,
+                String assessmentKey,
+                String fingerprint,
+                String scannerName,
+                String ruleId,
+                String title,
+                String description,
+                String cweId,
+                String owaspCategory,
+                String severity,
+                BigDecimal cvssScore,
+                String status,
+                String filePath,
+                Integer lineNumber,
+                String packagePurl,
+                String fixedVersion,
+                String codeSnippet,
+                String endpointUrl,
+                String httpMethod,
+                String evidence,
+                String remediation,
+                boolean humanVerified,
+                Instant detectedAt,
+                Instant updatedAt) {
+            this(id, projectKey, assetId, scanId, assessmentKey, fingerprint, scannerName, ruleId,
+                    title, description, cweId, owaspCategory, severity, cvssScore, status,
+                    filePath, lineNumber, packagePurl, fixedVersion, codeSnippet, endpointUrl,
+                    httpMethod, evidence, remediation, humanVerified, detectedAt, updatedAt,
+                    null, null, false, null, null);
+        }
     }
 
     public record SecurityScanResultResponse(

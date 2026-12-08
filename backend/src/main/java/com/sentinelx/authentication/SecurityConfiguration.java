@@ -88,6 +88,8 @@ public class SecurityConfiguration {
                                 "/api/v1/auth/register",
                                 "/api/v1/auth/refresh",
                                 "/api/v1/agents/*/heartbeat",
+                                "/api/v1/agents/*/jobs/poll",
+                                "/api/v1/agents/*/jobs/*/result",
                                 "/v3/api-docs/**",
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",

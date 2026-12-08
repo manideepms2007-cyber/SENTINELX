@@ -3,6 +3,7 @@ package com.sentinelx;
 import java.util.TimeZone;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Entry point for the SentinelX Modular Monolith Control Plane.
@@ -11,6 +12,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
  * {@link com.sentinelx.persistence.PersistenceRepositoryConfiguration} so MVC web slices remain isolated.
  */
 @SpringBootApplication
+@EnableScheduling
 public class SentinelXApplication {
 
     public static void main(String[] args) {

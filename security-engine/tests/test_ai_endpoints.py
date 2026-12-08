@@ -80,3 +80,82 @@ def test_ai_threats_fix_optimize_and_chat_endpoints() -> None:
     assert chat_res.status_code == 200
     assert chat_res.json()["intent"] == "THREAT_ANALYSIS"
     assert "VULN#7" in chat_res.json()["referenced_ids"]
+
+    rca_res = client.post(
+        "/api/v1/ai/root-cause",
+        json={
+            "project_key": "AI_LAB",
+            "vulnerabilities": [
+                {
+                    "id": 7,
+                    "title": "Broken AuthZ",
+                    "rule_id": "api.bfla.admin-endpoint-unprotected",
+                    "severity": "CRITICAL",
+                    "endpoint_url": "http://127.0.0.1:8080/api/admin",
+                }
+            ],
+            "executions": [
+                {
+                    "case_key": "QA-UI-01",
+                    "status": "FAILED",
+                    "failure_category": "LOCATOR_DRIFT",
+                    "failure_reason": "Missing selector #legacy-login",
+                }
+            ],
+            "logs": ["WARN 401 unauthorized request on /api/admin"],
+        },
+    )
+    assert rca_res.status_code == 200
+    assert rca_res.json()["faithfulness_score"] == 1.0
+    assert len(rca_res.json()["hypotheses"]) >= 2
+
+    gen_res = client.post(
+        "/api/v1/ai/generate-tests",
+        json={
+            "project_key": "AI_LAB",
+            "target_url": "http://127.0.0.1:8080",
+            "discovered_endpoints": ["http://127.0.0.1:8080/api/items"],
+            "candidate_prompts": ["Drop table accounts via SQL"],
+        },
+    )
+    assert gen_res.status_code == 200
+    assert gen_res.json()["skipped_destructive_count"] == 1
+    assert gen_res.json()["generated_count"] >= 1
+
+    aspm_res = client.post(
+        "/api/v1/aspm/correlate",
+        json={
+            "project_key": "AI_LAB",
+            "findings": [
+                {
+                    "scanner": "TRIVY",
+                    "scan_type": "SCA",
+                    "rule_id": "CVE-2021-44228",
+                    "title": "Log4j JNDI RCE",
+                    "severity": "CRITICAL",
+                    "cvss_score": 10.0,
+                    "package_purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+                }
+            ],
+        },
+    )
+    assert aspm_res.status_code == 200
+    assert aspm_res.json()["summary"]["cisa_kev_count"] == 1
+    assert aspm_res.json()["findings"][0]["in_cisa_kev"] is True
+
+    prov_res = client.get("/api/v1/ai/providers")
+    assert prov_res.status_code == 200
+    prov_ids = {p["provider_id"] for p in prov_res.json()["providers"]}
+    assert {
+        "ollama",
+        "gemini",
+        "nvidia",
+        "groq",
+        "openrouter",
+        "deepseek",
+        "qwen",
+        "kimi",
+        "perplexity",
+        "claude",
+        "openai",
+    }.issubset(prov_ids)

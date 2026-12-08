@@ -226,6 +226,16 @@ def analyze_threats(
         vulns,
         key=lambda v: (
             str(v.get("status", "OPEN")).upper() in {"RESOLVED", "FALSE_POSITIVE"},
+            not bool(v.get("in_cisa_kev") or v.get("inCisaKev")),
+            -_safe_float(
+                v.get("aspm_risk_score")
+                if "aspm_risk_score" in v
+                else v.get("aspmRiskScore"),
+                _safe_float(
+                    v.get("cvss_score") if "cvss_score" in v else v.get("cvssScore"), 5.0
+                )
+                * 10.0,
+            ),
             -_safe_float(v.get("cvss_score") if "cvss_score" in v else v.get("cvssScore"), 5.0),
         ),
     )
@@ -240,6 +250,14 @@ def analyze_threats(
         where = _build_where_label(v)
         title = str(v.get("title") or rule_id)
         remediation = str(v.get("remediation") or "Apply targeted patch and verify via Retest.")
+        in_kev = bool(v.get("in_cisa_kev") or v.get("inCisaKev"))
+        reachability = str(v.get("reachability_status") or v.get("reachabilityStatus") or "")
+        evidence_level = (
+            "CONFIRMED"
+            if in_kev or reachability in {"RUNTIME_EXPOSED", "REACHABLE_IN_ENTRYPATH"}
+            else "OBSERVED"
+        )
+        aspm_tier = v.get("aspm_priority_tier") or v.get("aspmPriorityTier")
         threat_briefs.append(
             {
                 "threat_id": f"THR-{idx:02d}",
@@ -264,6 +282,10 @@ def analyze_threats(
                     "confirm the finding clears with 0 regressions."
                 ),
                 "confidence": round(0.95 if sev in {"CRITICAL", "HIGH"} else 0.88, 2),
+                "evidence_level": evidence_level,
+                "in_cisa_kev": in_kev,
+                "reachability_status": reachability or None,
+                "aspm_priority_tier": str(aspm_tier) if aspm_tier else None,
             }
         )
 

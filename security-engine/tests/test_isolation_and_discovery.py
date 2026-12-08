@@ -190,3 +190,116 @@ def test_discover_target_unreachable_and_ssrf_guard() -> None:
     assert body["http_status"] == 0
     assert body["detected_stack"] == []
     assert body["limitations"]
+
+
+def test_qa_sandbox_execution_teardown_and_secret_isolation(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+
+    from sentinelx_security.agent_runner import AgentConfig, run_agent_cycle
+    from sentinelx_security.scanners.container_sandbox import (
+        execute_in_ephemeral_sandbox,
+        sandbox_policy_for_qa,
+    )
+    from sentinelx_security.scope_guard import AllowlistGuard
+
+    monkeypatch.setenv("POSTGRES_PASSWORD", "super-secret-db-pass")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-do-not-leak")
+
+    captured_args: list[str] = []
+    destroyed_names: list[str] = []
+
+    def fake_docker_runner(cmd: list[str], **kwargs):
+        captured_args.extend(cmd)
+        if kwargs.get("timeout", 90) == 10:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=10, output="partial")
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}', stderr="")
+
+    def fake_cleanup(name: str) -> bool:
+        destroyed_names.append(name)
+        return True
+
+    policy = sandbox_policy_for_qa("QA_PLAYWRIGHT_JOURNEY", network_enabled=True, timeout_s=30)
+    ok_res = execute_in_ephemeral_sandbox(
+        ["python", "-c", "print('ok')"],
+        policy=policy,
+        artifact_output_dir=tmp_path / "out",
+        extra_env={"SENTINELX_JOB_KEY": "job-123"},
+        docker_available_override=True,
+        runner_fn=fake_docker_runner,
+        cleanup_fn=fake_cleanup,
+    )
+    assert ok_res.execution_mode == "EPHEMERAL_DOCKER_SANDBOX"
+    assert ok_res.destroyed is True
+    assert len(destroyed_names) == 1
+    assert "--cap-drop" in captured_args and "ALL" in captured_args
+    assert "--read-only" in captured_args
+    assert "no-new-privileges:true" in captured_args
+    assert not any("super-secret-db-pass" in item for item in captured_args)
+    assert not any("sk-secret-do-not-leak" in item for item in captured_args)
+
+    timeout_res = execute_in_ephemeral_sandbox(
+        ["python", "-c", "print('slow')"],
+        policy=sandbox_policy_for_qa("QA_SELENIUM", timeout_s=10),
+        docker_available_override=True,
+        runner_fn=fake_docker_runner,
+        cleanup_fn=fake_cleanup,
+    )
+    assert timeout_res.timed_out is True
+    assert timeout_res.exit_code == 124
+    assert timeout_res.destroyed is True
+    assert len(destroyed_names) == 2
+
+    with pytest.raises(RuntimeError, match="Docker daemon is required"):
+        execute_in_ephemeral_sandbox(
+            ["python", "-c", "print('hi')"],
+            require_docker=True,
+            docker_available_override=False,
+        )
+
+    # CGNAT & IPv6 ULA & DNS rebinding SSRF checks
+    guard = AllowlistGuard.from_authorized_targets(["http://100.64.10.20", "http://rebind.test"])
+    assert not guard.validate("http://100.64.10.20/admin").authorized
+
+    monkeypatch.setattr(
+        "sentinelx_security.scope_guard.socket.getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("169.254.169.254", 0))],
+    )
+    rebinding = guard.validate("http://rebind.test/latest/meta-data")
+    assert not rebinding.authorized
+    assert "internal/metadata" in rebinding.reason
+
+    # Self-hosted runner cycle verification (heartbeat -> poll -> sandbox execute -> result)
+    submitted_payloads: list[dict[str, object]] = []
+
+    def fake_http(url: str, *, method: str = "POST", headers=None, payload=None, timeout_s=10.0):
+        if url.endswith("/heartbeat"):
+            return 200, {"data": {"status": payload["status"]}}
+        if url.endswith("/jobs/poll"):
+            return 200, {
+                "data": {
+                    "job": {
+                        "jobKey": "job-qa-99",
+                        "jobType": "QA_PLAYWRIGHT_JOURNEY",
+                        "timeoutSeconds": 20,
+                    },
+                    "leaseToken": "lease-abc",
+                    "targetUrl": "",
+                    "authorizedTargets": [],
+                }
+            }
+        if url.endswith("/jobs/job-qa-99/result"):
+            submitted_payloads.append(payload)
+            return 200, {"data": {"status": "COMPLETED", "jobKey": "job-qa-99"}}
+        return 404, {}
+
+    agent_cfg = AgentConfig(
+        server_url="http://localhost:8080",
+        agent_key="runner-01",
+        agent_token="sx_agent_tok",
+    )
+    done = run_agent_cycle(agent_cfg, http_fn=fake_http, docker_available_override=False)
+    assert done is not None
+    assert done["status"] == "COMPLETED"
+    assert submitted_payloads[0]["leaseToken"] == "lease-abc"
+    assert submitted_payloads[0]["destroyed"] is True
+    assert len(submitted_payloads[0]["artifacts"]) == 1

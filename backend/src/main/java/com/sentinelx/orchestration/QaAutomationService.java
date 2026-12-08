@@ -5,9 +5,12 @@ import com.sentinelx.authentication.SentinelUserPrincipal;
 import com.sentinelx.authentication.TenantAccessService;
 import com.sentinelx.common.ResourceNotFoundException;
 import com.sentinelx.common.ScopeViolationException;
+import com.sentinelx.orchestration.QaProbeExecutor.CollectedArtifact;
 import com.sentinelx.orchestration.QaProbeExecutor.DetectedDefect;
 import com.sentinelx.orchestration.QaProbeExecutor.ExecutedCheck;
 import com.sentinelx.orchestration.QaProbeExecutor.ProbeBatchOutcome;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.JourneyStepPayload;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.QaEvidenceArtifactSummary;
 import com.sentinelx.orchestration.dto.QaDtos.BugReportSummary;
 import com.sentinelx.orchestration.dto.QaDtos.ExecuteQaRequest;
 import com.sentinelx.orchestration.dto.QaDtos.QaAssessmentResultResponse;
@@ -16,6 +19,7 @@ import com.sentinelx.orchestration.dto.QaDtos.UpdateBugStatusRequest;
 import com.sentinelx.persistence.entity.AssessmentEntity;
 import com.sentinelx.persistence.entity.AssetEntity;
 import com.sentinelx.persistence.entity.BugReportEntity;
+import com.sentinelx.persistence.entity.ExecutionJobEntity;
 import com.sentinelx.persistence.entity.ProjectEntity;
 import com.sentinelx.persistence.entity.TestCaseEntity;
 import com.sentinelx.persistence.entity.TestExecutionEntity;
@@ -23,6 +27,7 @@ import com.sentinelx.persistence.entity.UserEntity;
 import com.sentinelx.persistence.redis.RedisStateService;
 import com.sentinelx.persistence.repository.AssessmentRepository;
 import com.sentinelx.persistence.repository.BugReportRepository;
+import com.sentinelx.persistence.repository.ExecutionJobRepository;
 import com.sentinelx.persistence.repository.ProjectRepository;
 import com.sentinelx.persistence.repository.TestCaseRepository;
 import com.sentinelx.persistence.repository.TestExecutionRepository;
@@ -40,6 +45,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -65,6 +71,9 @@ public class QaAutomationService {
     private final AuditService auditService;
     private final QaProbeExecutor probeExecutor;
     private final TransactionTemplate transactionTemplate;
+    private final EvidenceCollectorService evidenceCollectorService;
+    private final ExecutionManagerService executionManagerService;
+    private final ExecutionJobRepository executionJobRepository;
 
     public QaAutomationService(
             AssessmentRepository assessmentRepository,
@@ -79,6 +88,29 @@ public class QaAutomationService {
             AuditService auditService,
             QaProbeExecutor probeExecutor,
             TransactionTemplate transactionTemplate) {
+        this(assessmentRepository, projectRepository, testCaseRepository, testExecutionRepository,
+                bugReportRepository, userRepository, tenantAccessService, targetScopeService,
+                redisStateService, auditService, probeExecutor, transactionTemplate,
+                null, null, null);
+    }
+
+    @Autowired
+    public QaAutomationService(
+            AssessmentRepository assessmentRepository,
+            ProjectRepository projectRepository,
+            TestCaseRepository testCaseRepository,
+            TestExecutionRepository testExecutionRepository,
+            BugReportRepository bugReportRepository,
+            UserRepository userRepository,
+            TenantAccessService tenantAccessService,
+            TargetScopeService targetScopeService,
+            RedisStateService redisStateService,
+            AuditService auditService,
+            QaProbeExecutor probeExecutor,
+            TransactionTemplate transactionTemplate,
+            EvidenceCollectorService evidenceCollectorService,
+            ExecutionManagerService executionManagerService,
+            ExecutionJobRepository executionJobRepository) {
         this.assessmentRepository = assessmentRepository;
         this.projectRepository = projectRepository;
         this.testCaseRepository = testCaseRepository;
@@ -91,6 +123,9 @@ public class QaAutomationService {
         this.auditService = auditService;
         this.probeExecutor = probeExecutor;
         this.transactionTemplate = transactionTemplate;
+        this.evidenceCollectorService = evidenceCollectorService;
+        this.executionManagerService = executionManagerService;
+        this.executionJobRepository = executionJobRepository;
     }
 
     /**
@@ -141,6 +176,19 @@ public class QaAutomationService {
                 }
             }
 
+            String trackedJobKey = null;
+            if (executionManagerService != null) {
+                trackedJobKey = executionManagerService.startInlineJob(
+                        assessment,
+                        request != null && request.uiEngine() != null
+                                ? "QA_" + request.uiEngine().trim().toUpperCase(Locale.ROOT)
+                                : "QA_FULL_SUITE",
+                        Map.of("p95BudgetMs", request != null && request.p95BudgetMs() != null
+                                ? request.p95BudgetMs()
+                                : 2000L),
+                        actor.getUsername());
+            }
+
             return new AssessmentSnapshot(
                     assessment.getId(),
                     assessment.getAssessmentKey(),
@@ -149,7 +197,8 @@ public class QaAutomationService {
                     assessment.getMode(),
                     Set.copyOf(assessment.getCategoriesJson()),
                     parentKey,
-                    Map.copyOf(parentStatuses));
+                    Map.copyOf(parentStatuses),
+                    trackedJobKey);
         }));
 
         redisStateService.setAssessmentState(
@@ -166,6 +215,14 @@ public class QaAutomationService {
                 ? request.captureTrace()
                 : (enableBrowserCapture && captureShot);
         boolean multiStep = request != null && Boolean.TRUE.equals(request.executeMultiStepJourney());
+        String uiEngine = request != null && request.uiEngine() != null
+                ? request.uiEngine()
+                : "PLAYWRIGHT";
+        String openApiSpecUrl = request != null ? request.openApiSpecUrl() : null;
+        boolean runApiMutations = request != null && Boolean.TRUE.equals(request.runApiMutations());
+        List<JourneyStepPayload> journeySteps = request != null && request.journeySteps() != null
+                ? request.journeySteps()
+                : List.of();
 
         ProbeBatchOutcome outcome;
         try {
@@ -180,9 +237,16 @@ public class QaAutomationService {
                     snapshot.parentAssessmentKey(),
                     captureTrace,
                     multiStep,
-                    snapshot.parentCheckStatuses());
+                    snapshot.parentCheckStatuses(),
+                    uiEngine,
+                    journeySteps,
+                    openApiSpecUrl,
+                    runApiMutations);
         } catch (Exception ex) {
             recordQaFailure(snapshot, principal, ipAddress, ex.getMessage());
+            if (executionManagerService != null) {
+                executionManagerService.completeInlineJob(snapshot.trackedJobKey(), true, ex.getMessage(), Map.of());
+            }
             if (ex instanceof RuntimeException runtimeEx) {
                 throw runtimeEx;
             }
@@ -225,6 +289,10 @@ public class QaAutomationService {
                 exec.setFailureReason(check.failureReason());
                 exec.setScreenshotPath(check.screenshotFileName());
                 exec.setTracePath(check.traceFileName());
+                exec.setFailureCategory(check.failureCategory());
+                exec.setHealedLocatorCount(check.healedLocatorCount());
+                exec.setHealingSummary(check.healingSummary());
+                exec.setDomDigest(check.domDigest());
                 exec.setExecutedBy(actor);
                 executionsByCase.put(check.caseKey(), testExecutionRepository.saveAndFlush(exec));
             }
@@ -262,6 +330,24 @@ public class QaAutomationService {
                 activeBugsByKey.put(dedupeKey, bugReportRepository.saveAndFlush(bug));
             }
 
+            ExecutionJobEntity trackedJob = snapshot.trackedJobKey() != null && executionJobRepository != null
+                    ? executionJobRepository.findByJobKey(snapshot.trackedJobKey()).orElse(null)
+                    : null;
+            if (evidenceCollectorService != null && outcome.artifacts() != null) {
+                TestExecutionEntity primaryExec = executionsByCase.values().stream().findFirst().orElse(null);
+                for (CollectedArtifact art : outcome.artifacts()) {
+                    if (art.inlineContent() != null) {
+                        evidenceCollectorService.recordInlineArtifact(
+                                assessment, trackedJob, primaryExec, art.artifactType(),
+                                art.fileName(), art.contentType(), art.inlineContent());
+                    } else {
+                        evidenceCollectorService.recordLocalFileArtifact(
+                                assessment, trackedJob, primaryExec, art.artifactType(),
+                                art.fileName(), art.contentType(), art.localPath());
+                    }
+                }
+            }
+
             Map<String, Object> summary = new LinkedHashMap<>(assessment.getSummaryJson());
             summary.put("qaPassed", outcome.passedCount());
             summary.put("qaFailed", outcome.failedCount());
@@ -271,12 +357,29 @@ public class QaAutomationService {
             summary.put("accessibilityScore", outcome.accessibilityScore());
             summary.put("bugsLogged", outcome.defects().size());
             summary.put("executionBatchId", batchId);
+            if (snapshot.trackedJobKey() != null) {
+                summary.put("latestJobKey", snapshot.trackedJobKey());
+            }
             summary.put("executedAt", Instant.now().toString());
 
             assessment.setSummaryJson(summary);
             assessment.setStatus("COMPLETED");
             assessment.setCompletedAt(Instant.now());
             AssessmentEntity savedAssessment = assessmentRepository.saveAndFlush(assessment);
+
+            if (executionManagerService != null && snapshot.trackedJobKey() != null) {
+                executionManagerService.completeInlineJob(
+                        snapshot.trackedJobKey(),
+                        false,
+                        null,
+                        Map.of(
+                                "passedCount", outcome.passedCount(),
+                                "failedCount", outcome.failedCount(),
+                                "skippedCount", outcome.skippedCount(),
+                                "durationMs", outcome.totalDurationMs(),
+                                "p95LatencyMs", outcome.p95LatencyMs(),
+                                "accessibilityScore", outcome.accessibilityScore()));
+            }
 
             auditService.record(
                     actor,
@@ -415,6 +518,11 @@ public class QaAutomationService {
         long p95Ms = numberOrZero(summary.get("p95LatencyMs"));
         int a11yScore = (int) (summary.get("accessibilityScore") instanceof Number n ? n.longValue() : 100L);
 
+        List<QaEvidenceArtifactSummary> artifacts = evidenceCollectorService == null
+                ? List.of()
+                : evidenceCollectorService.listArtifactsForAssessment(assessment);
+        String latestJobKey = summary.get("latestJobKey") instanceof String s ? s : null;
+
         return new QaAssessmentResultResponse(
                 AssessmentService.toSummary(assessment),
                 passed,
@@ -424,7 +532,9 @@ public class QaAutomationService {
                 p95Ms,
                 a11yScore,
                 executions,
-                bugs);
+                bugs,
+                artifacts,
+                latestJobKey);
     }
 
     private ProjectEntity findProjectOrThrow(String projectKey) {
@@ -463,7 +573,11 @@ public class QaAutomationService {
                 shotUrl,
                 entity.getExecutedAt(),
                 traceName,
-                traceUrl);
+                traceUrl,
+                entity.getFailureCategory(),
+                entity.getHealedLocatorCount(),
+                entity.getHealingSummary(),
+                entity.getDomDigest());
     }
 
     private static BugReportSummary toBugSummary(BugReportEntity bug) {
@@ -538,6 +652,7 @@ public class QaAutomationService {
             String mode,
             Set<String> categories,
             String parentAssessmentKey,
-            Map<String, String> parentCheckStatuses) {
+            Map<String, String> parentCheckStatuses,
+            String trackedJobKey) {
     }
 }

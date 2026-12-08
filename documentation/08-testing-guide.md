@@ -12,7 +12,7 @@ Run Checkstyle (`infrastructure/quality/checkstyle.xml`) and unit tests:
 mvn -f backend/pom.xml checkstyle:check test
 ```
 
-Run live PostgreSQL, Redis, MongoDB, and Neo4j integration tests (`AuthSecurityIntegrationTest`, `MultiTenantSaasIntegrationTest`, `QaEngineIntegrationTest`, `WhiteBoxScanIntegrationTest`, `BlackBoxDastIntegrationTest`, `IsolationDiscoveryAndAgentIntegrationTest`, `AiCopilotIntegrationTest`, `PolyglotDatabaseIntegrationTest`):
+Run live PostgreSQL, Redis, MongoDB, and Neo4j integration tests (`AuthSecurityIntegrationTest`, `MultiTenantSaasIntegrationTest`, `QaEngineIntegrationTest`, `ExecutionManagerAndAgentIntegrationTest`, `WhiteBoxScanIntegrationTest`, `BlackBoxDastIntegrationTest`, `IsolationDiscoveryAndAgentIntegrationTest`, `AiCopilotIntegrationTest`, `PolyglotDatabaseIntegrationTest`):
 
 1. Ensure `.env` exists and Docker profiles `core,docs,graph` are healthy (with `.env` loaded into your shell if using custom ports).
 2. Enable `SENTINELX_DB_INTEGRATION`:

@@ -2,8 +2,12 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.authentication.SentinelUserPrincipal;
 import com.sentinelx.common.ApiResponse;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.AgentJobResultRequest;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.AgentLeasedJobPayload;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.ExecutionJobSummary;
 import com.sentinelx.orchestration.dto.RunnerDtos.AgentCreatedResponse;
 import com.sentinelx.orchestration.dto.RunnerDtos.AgentHeartbeatRequest;
+import com.sentinelx.orchestration.dto.RunnerDtos.AgentPollRequest;
 import com.sentinelx.orchestration.dto.RunnerDtos.AgentSummary;
 import com.sentinelx.orchestration.dto.RunnerDtos.RegisterAgentRequest;
 import jakarta.servlet.http.HttpServletRequest;
@@ -61,6 +65,16 @@ public class RunnerAgentController {
                 slug, agentKey, principal, servletRequest.getRemoteAddr()));
     }
 
+    @PostMapping("/orgs/{slug}/agents/{agentKey}/rotate-token")
+    public ApiResponse<AgentCreatedResponse> rotateToken(
+            @PathVariable String slug,
+            @PathVariable String agentKey,
+            @AuthenticationPrincipal SentinelUserPrincipal principal,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(runnerAgentService.rotateToken(
+                slug, agentKey, principal, servletRequest.getRemoteAddr()));
+    }
+
     @PostMapping("/agents/{agentKey}/heartbeat")
     public ApiResponse<AgentSummary> heartbeat(
             @PathVariable String agentKey,
@@ -69,5 +83,30 @@ public class RunnerAgentController {
             HttpServletRequest servletRequest) {
         return ApiResponse.ok(runnerAgentService.heartbeat(
                 agentKey, agentToken, request, servletRequest.getRemoteAddr()));
+    }
+
+    @PostMapping("/agents/{agentKey}/jobs/poll")
+    public ResponseEntity<ApiResponse<AgentLeasedJobPayload>> pollNextJob(
+            @PathVariable String agentKey,
+            @RequestHeader(value = "X-SentinelX-Agent-Token", required = false) String agentToken,
+            @Valid @RequestBody(required = false) AgentPollRequest request,
+            HttpServletRequest servletRequest) {
+        AgentLeasedJobPayload leased = runnerAgentService.pollNextJob(
+                agentKey, agentToken, request, servletRequest.getRemoteAddr());
+        if (leased == null) {
+            return ResponseEntity.noContent().build();
+        }
+        return ResponseEntity.ok(ApiResponse.ok(leased));
+    }
+
+    @PostMapping("/agents/{agentKey}/jobs/{jobKey}/result")
+    public ApiResponse<ExecutionJobSummary> submitJobResult(
+            @PathVariable String agentKey,
+            @PathVariable String jobKey,
+            @RequestHeader(value = "X-SentinelX-Agent-Token", required = false) String agentToken,
+            @Valid @RequestBody AgentJobResultRequest request,
+            HttpServletRequest servletRequest) {
+        return ApiResponse.ok(runnerAgentService.submitJobResult(
+                agentKey, jobKey, agentToken, request, servletRequest.getRemoteAddr()));
     }
 }

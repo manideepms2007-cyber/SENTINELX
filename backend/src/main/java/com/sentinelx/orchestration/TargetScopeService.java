@@ -12,11 +12,15 @@ import com.sentinelx.persistence.entity.UserEntity;
 import com.sentinelx.persistence.repository.AssetRepository;
 import com.sentinelx.persistence.repository.ProjectRepository;
 import com.sentinelx.persistence.repository.UserRepository;
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.net.URI;
+import java.net.UnknownHostException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -42,6 +46,9 @@ public class TargetScopeService {
             "127.0.0.1",
             "::1",
             "[::1]");
+
+    private static final Pattern OBFUSCATED_NUMERIC_HOST =
+            Pattern.compile("^(?:0x[0-9a-f]+|\\d+)$", Pattern.CASE_INSENSITIVE);
 
     private final AssetRepository assetRepository;
     private final ProjectRepository projectRepository;
@@ -317,9 +324,62 @@ public class TargetScopeService {
             throw new IllegalArgumentException("Missing target hostname");
         }
         String normalizedHost = rawHost.trim().toLowerCase(Locale.ROOT);
-        if (BLOCKED_METADATA_HOSTS.contains(normalizedHost) || normalizedHost.startsWith("169.254.")) {
-            throw new ScopeViolationException("Blocked cloud metadata or unspecified target host: " + normalizedHost);
+        String bareHost = normalizedHost.startsWith("[") && normalizedHost.endsWith("]")
+                ? normalizedHost.substring(1, normalizedHost.length() - 1)
+                : normalizedHost;
+        if (BLOCKED_METADATA_HOSTS.contains(bareHost) || bareHost.startsWith("169.254.")) {
+            throw new ScopeViolationException("Blocked cloud metadata or unspecified target host: " + bareHost);
         }
+        if (OBFUSCATED_NUMERIC_HOST.matcher(bareHost).matches()) {
+            throw new ScopeViolationException("Blocked obfuscated numeric target host: " + bareHost);
+        }
+        if (bareHost.contains(":") || bareHost.matches("^\\d{1,3}(?:\\.\\d{1,3}){3}$")) {
+            try {
+                if (isUnsafeResolvedIp(InetAddress.getByName(bareHost), true)) {
+                    throw new ScopeViolationException(
+                            "Blocked non-routable, metadata, CGNAT, or ULA IP address: " + bareHost);
+                }
+            } catch (UnknownHostException ex) {
+                throw new ScopeViolationException("Malformed target IP literal: " + bareHost);
+            }
+            return;
+        }
+        if (!LOOPBACK_HOSTS.contains(normalizedHost) && !bareHost.endsWith(".local")) {
+            try {
+                for (InetAddress resolved : InetAddress.getAllByName(bareHost)) {
+                    if (isUnsafeResolvedIp(resolved, false)) {
+                        throw new ScopeViolationException(
+                                "Blocked DNS resolution to internal/metadata IP for host: " + bareHost);
+                    }
+                }
+            } catch (UnknownHostException ignored) {
+                // Offline/synthetic test hostnames fall through to database allowlist matching.
+            }
+        }
+    }
+
+    private static boolean isUnsafeResolvedIp(InetAddress addr, boolean allowLoopback) {
+        if (addr.isAnyLocalAddress() || addr.isLinkLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        if (!allowLoopback && (addr.isLoopbackAddress() || addr.isSiteLocalAddress())) {
+            return true;
+        }
+        byte[] raw = addr.getAddress();
+        if (raw.length == 4) {
+            int b0 = raw[0] & 0xFF;
+            int b1 = raw[1] & 0xFF;
+            if (b0 == 100 && b1 >= 64 && b1 <= 127) {
+                return true;
+            }
+            if (b0 == 169 && b1 == 254) {
+                return true;
+            }
+        }
+        if (addr instanceof Inet6Address) {
+            return (raw[0] & 0xFE) == 0xFC;
+        }
+        return false;
     }
 
     private static int effectivePort(String scheme, int rawPort) {

@@ -66,7 +66,7 @@ class BlackBoxDastIntegrationTest {
     @DynamicPropertySource
     static void registerWorkerProperties(DynamicPropertyRegistry registry) throws IOException {
         mockWorkerServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        mockWorkerServer.setExecutor(Executors.newSingleThreadExecutor());
+        mockWorkerServer.setExecutor(Executors.newCachedThreadPool());
         mockWorkerServer.start();
         registry.add(
                 "sentinelx.security-engine.base-url",

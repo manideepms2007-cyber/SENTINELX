@@ -1,6 +1,7 @@
 package com.sentinelx.qa.ui;
 
 import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.OutputType;
 import org.openqa.selenium.TakesScreenshot;
 import org.openqa.selenium.WebDriver;
@@ -12,6 +13,7 @@ import org.openqa.selenium.edge.EdgeDriver;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -61,16 +63,28 @@ public class SeleniumWebDriverRunner {
             driver.manage().timeouts().pageLoadTimeout(config.defaultTimeout());
             driver.get(targetUrl);
 
-            String stepFailure = executeSteps(driver, steps);
+            List<HealedLocatorEvent> healedLocators = new ArrayList<>();
+            List<String> stepOutcomes = new ArrayList<>();
+            List<String> consoleErrors = new ArrayList<>();
+            stepOutcomes.add("SELENIUM_NAVIGATE " + targetUrl);
+            String stepFailure = executeSteps(driver, targetUrl, steps, healedLocators, stepOutcomes);
+            collectBrowserErrors(driver, consoleErrors);
             String title = driver.getTitle() == null ? "" : driver.getTitle();
             String html = driver.getPageSource() == null ? "" : driver.getPageSource();
             int interactiveCount = driver.findElements(
                     By.cssSelector("a, button, input, form, select, textarea")).size();
             AccessibilityAuditResult audit = AccessibilityAnalyzer.analyze(html, title);
+            String domDigest = SelfHealingLocatorSupport.computeDomDigest(html);
+            String ariaSummary = SelfHealingLocatorSupport.buildAriaSummary(html, title);
             String savedScreenshot = captureScreenshot(driver);
 
             long durationMs = (System.nanoTime() - start) / 1_000_000L;
-            boolean passed = stepFailure == null;
+            String effectiveFailure = stepFailure != null
+                    ? stepFailure
+                    : (consoleErrors.isEmpty() ? null : "Selenium browser JS error: " + consoleErrors.getFirst());
+            boolean passed = effectiveFailure == null;
+            String failureCategory = UiFailureCategory.classify(
+                    passed, 200, consoleErrors, effectiveFailure, healedLocators);
             return new UiProbeResult(
                     targetUrl,
                     engineLabel,
@@ -79,15 +93,24 @@ public class SeleniumWebDriverRunner {
                     durationMs,
                     passed,
                     interactiveCount,
-                    0,
+                    consoleErrors.size(),
                     savedScreenshot,
                     audit,
+                    List.copyOf(consoleErrors),
+                    effectiveFailure,
+                    null,
+                    failureCategory,
+                    List.copyOf(healedLocators),
+                    domDigest,
+                    ariaSummary,
                     List.of(),
-                    stepFailure,
+                    null,
+                    List.copyOf(stepOutcomes),
                     null);
         } catch (WebDriverException | IllegalStateException ex) {
             long durationMs = (System.nanoTime() - start) / 1_000_000L;
             String message = summarizeException(ex);
+            String failureMsg = "Selenium WebDriver unavailable or failed: " + message;
             return new UiProbeResult(
                     targetUrl,
                     engineLabel,
@@ -100,7 +123,11 @@ public class SeleniumWebDriverRunner {
                     null,
                     null,
                     List.of(),
-                    "Selenium WebDriver unavailable or failed: " + message,
+                    failureMsg,
+                    null,
+                    UiFailureCategory.classify(false, 0, List.of(), failureMsg, List.of()),
+                    List.of(),
+                    null,
                     null);
         } finally {
             if (driver != null) {
@@ -113,8 +140,31 @@ public class SeleniumWebDriverRunner {
         }
     }
 
-    private String executeSteps(WebDriver driver, List<UiJourneyStep> steps) {
+    private String executeSteps(
+            WebDriver driver,
+            String baseUrl,
+            List<UiJourneyStep> steps,
+            List<HealedLocatorEvent> healedLocators,
+            List<String> stepOutcomes) {
         if (steps == null || steps.isEmpty()) {
+            if (config.executeMultiStepJourney()) {
+                try {
+                    List<WebElement> forms = driver.findElements(By.cssSelector("form"));
+                    stepOutcomes.add("FORM_SCAN detected=" + (forms == null ? 0 : forms.size()));
+                    List<WebElement> links = driver.findElements(By.cssSelector("a[href]"));
+                    if (links != null && !links.isEmpty()) {
+                        String href = links.getFirst().getAttribute("href");
+                        if (href != null && (href.startsWith("http://") || href.startsWith("https://"))) {
+                            scopeValidator.accept(href);
+                            driver.get(href);
+                            stepOutcomes.add("AUTO_NAV " + href + " -> OK");
+                            driver.get(baseUrl);
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // Best-effort navigation discovery under scope guard.
+                }
+            }
             return null;
         }
         for (UiJourneyStep step : steps) {
@@ -126,25 +176,107 @@ public class SeleniumWebDriverRunner {
                 case "NAVIGATE" -> {
                     scopeValidator.accept(step.value());
                     driver.get(step.value());
+                    stepOutcomes.add("NAVIGATE " + step.value());
                 }
                 case "FILL" -> {
-                    WebElement input = driver.findElement(By.cssSelector(step.selector()));
+                    WebElement input = findWithHealing(driver, step.selector(), action, healedLocators);
+                    if (input == null) {
+                        stepOutcomes.add("FAIL FILL " + step.selector());
+                        return "Missing selector during FILL: " + step.selector();
+                    }
                     input.clear();
                     input.sendKeys(step.value() == null ? "" : step.value());
+                    stepOutcomes.add("FILL " + step.selector());
                 }
-                case "CLICK" -> driver.findElement(By.cssSelector(step.selector())).click();
-                case "SUBMIT" -> driver.findElement(By.cssSelector(step.selector())).submit();
+                case "CLICK" -> {
+                    WebElement target = findWithHealing(driver, step.selector(), action, healedLocators);
+                    if (target == null) {
+                        stepOutcomes.add("FAIL CLICK " + step.selector());
+                        return "Missing selector during CLICK: " + step.selector();
+                    }
+                    target.click();
+                    stepOutcomes.add("CLICK " + step.selector());
+                }
+                case "WAIT_SELECTOR" -> {
+                    WebElement target = findWithHealing(driver, step.selector(), action, healedLocators);
+                    if (target == null) {
+                        stepOutcomes.add("FAIL WAIT_SELECTOR " + step.selector());
+                        return "Timeout waiting for selector: " + step.selector();
+                    }
+                    stepOutcomes.add("WAIT_SELECTOR " + step.selector());
+                }
+                case "SUBMIT" -> {
+                    WebElement submit = findWithHealing(driver, step.selector(), action, healedLocators);
+                    if (submit == null) {
+                        stepOutcomes.add("FAIL SUBMIT " + step.selector());
+                        return "Missing selector during SUBMIT: " + step.selector();
+                    }
+                    submit.submit();
+                    stepOutcomes.add("SUBMIT " + step.selector());
+                }
                 case "ASSERT_TEXT" -> {
                     String css = (step.selector() == null || step.selector().isBlank()) ? "body" : step.selector();
                     String observed = driver.findElement(By.cssSelector(css)).getText();
                     String expected = step.expectedText() == null ? "" : step.expectedText();
                     if (observed == null || !observed.contains(expected)) {
+                        stepOutcomes.add("FAIL ASSERT_TEXT " + css);
                         return "Journey assertion failed: expected '" + expected + "' inside " + css;
                     }
+                    stepOutcomes.add("ASSERT_TEXT " + css);
                 }
                 default -> {
                     return "Unsupported Selenium journey step action: " + action;
                 }
+            }
+        }
+        return null;
+    }
+
+    private static void collectBrowserErrors(WebDriver driver, List<String> consoleErrors) {
+        if (!(driver instanceof JavascriptExecutor js)) {
+            return;
+        }
+        try {
+            Object raw = js.executeScript("return window.__sentinelxErrors || [];");
+            if (raw instanceof List<?> items) {
+                for (Object item : items) {
+                    if (item != null && !item.toString().isBlank()) {
+                        consoleErrors.add(item.toString());
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Mocked WebDriver proxies or restricted contexts ignore JS inspection.
+        }
+    }
+
+    private WebElement findWithHealing(
+            WebDriver driver,
+            String rawSelector,
+            String action,
+            List<HealedLocatorEvent> healedLocators) {
+        if (rawSelector == null || rawSelector.isBlank()) {
+            return null;
+        }
+        String pageSource = driver.getPageSource();
+        List<SelfHealingLocatorSupport.LocatorCandidate> candidates =
+                SelfHealingLocatorSupport.buildCandidates(rawSelector, action, pageSource);
+        for (SelfHealingLocatorSupport.LocatorCandidate candidate : candidates) {
+            try {
+                List<WebElement> matches = driver.findElements(By.cssSelector(candidate.selector()));
+                if (matches != null && !matches.isEmpty()) {
+                    if (!"PRIMARY".equals(candidate.strategy())) {
+                        healedLocators.add(new HealedLocatorEvent(
+                                rawSelector,
+                                candidate.selector(),
+                                candidate.strategy(),
+                                candidate.confidence(),
+                                "Primary selector absent in DOM; resolved via " + candidate.strategy()));
+                    }
+                    return matches.getFirst();
+                }
+            } catch (WebDriverException ignored) {
+                // Ignore unsupported CSS candidate and evaluate remaining semantic candidates.
             }
         }
         return null;

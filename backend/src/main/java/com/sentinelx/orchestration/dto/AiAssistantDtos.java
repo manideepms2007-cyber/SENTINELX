@@ -45,7 +45,21 @@ public final class AiAssistantDtos {
             @Size(max = 40000) String codeSnippet,
             @Size(max = 32) String language,
             @Min(1) @Max(100000) Integer lineNumber,
-            List<Map<String, String>> history) {
+            List<Map<String, String>> history,
+            @Size(max = 32) String preferredProvider,
+            Boolean freeOnly) {
+
+        public AiChatRequest(
+                String message,
+                Long vulnerabilityId,
+                Long bugId,
+                String codeSnippet,
+                String language,
+                Integer lineNumber,
+                List<Map<String, String>> history) {
+            this(message, vulnerabilityId, bugId, codeSnippet, language, lineNumber,
+                    history, "auto", Boolean.TRUE);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -74,7 +88,11 @@ public final class AiAssistantDtos {
             String impact,
             @JsonAlias("recommended_fix") String recommendedFix,
             @JsonAlias("verification_step") String verificationStep,
-            double confidence) {
+            double confidence,
+            @JsonAlias("evidence_level") String evidenceLevel,
+            @JsonAlias("in_cisa_kev") Boolean inCisaKev,
+            @JsonAlias("reachability_status") String reachabilityStatus,
+            @JsonAlias("aspm_priority_tier") String aspmPriorityTier) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -146,6 +164,110 @@ public final class AiAssistantDtos {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public record EvidenceReferenceBrief(
+            @JsonAlias("source_type") String sourceType,
+            @JsonAlias("ref_id") String refId,
+            String snippet,
+            @JsonAlias("file_path") String filePath,
+            @JsonAlias("endpoint_url") String endpointUrl) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record RootCauseHypothesisBrief(
+            @JsonAlias("hypothesis_id") String hypothesisId,
+            String category,
+            String title,
+            @JsonAlias("evidence_level") String evidenceLevel,
+            double confidence,
+            @JsonAlias("root_cause_summary") String rootCauseSummary,
+            @JsonAlias("causal_chain") List<String> causalChain,
+            @JsonAlias("evidence_refs") List<EvidenceReferenceBrief> evidenceRefs,
+            @JsonAlias("recommended_action") String recommendedAction,
+            @JsonAlias("verification_step") String verificationStep) {
+    }
+
+    public record AiRootCauseRequest(
+            @Size(max = 512) String targetUrl,
+            @Size(max = 40) List<@Size(max = 500) String> logs) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AiRootCauseResponse(
+            Long reportId,
+            @JsonAlias("project_key") String projectKey,
+            String engine,
+            @JsonAlias("primary_category") String primaryCategory,
+            @JsonAlias("faithfulness_score") double faithfulnessScore,
+            @JsonAlias("observed_facts_count") int observedFactsCount,
+            @JsonAlias("inferred_count") int inferredCount,
+            @JsonAlias("hypotheses_count") int hypothesesCount,
+            @JsonAlias("correlated_signals") List<String> correlatedSignals,
+            List<RootCauseHypothesisBrief> hypotheses,
+            @JsonAlias("executive_summary") String executiveSummary,
+            @JsonAlias("safety_notice") String safetyNotice) {
+    }
+
+    public record AiGenerateTestsRequest(
+            @Size(max = 512) String targetUrl,
+            @Min(1) @Max(20) Integer maxCases,
+            @Size(max = 10) List<@Size(max = 300) String> candidatePrompts) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record GeneratedTestSpecSummary(
+            Long id,
+            @JsonAlias("spec_key") String specKey,
+            @JsonAlias("suite_type") String suiteType,
+            String title,
+            @JsonAlias("target_url") String targetUrl,
+            String priority,
+            String framework,
+            String rationale,
+            @JsonAlias("evidence_level") String evidenceLevel,
+            @JsonAlias("cited_refs") List<String> citedRefs,
+            @JsonAlias("steps_or_assertions") List<String> stepsOrAssertions,
+            @JsonAlias("code_preview") String codePreview,
+            @JsonAlias("dedup_fingerprint") String dedupFingerprint,
+            @JsonAlias("requires_human_review") Boolean requiresHumanReview,
+            @JsonAlias("review_status") String reviewStatus) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AiGenerateTestsResponse(
+            @JsonAlias("project_key") String projectKey,
+            String engine,
+            @JsonAlias("generated_count") int generatedCount,
+            @JsonAlias("skipped_duplicate_count") int skippedDuplicateCount,
+            @JsonAlias("skipped_destructive_count") int skippedDestructiveCount,
+            @JsonAlias("test_cases") List<GeneratedTestSpecSummary> testCases,
+            @JsonAlias("guardrails_applied") List<String> guardrailsApplied,
+            @JsonAlias("safety_notice") String safetyNotice) {
+    }
+
+    public record ReviewGeneratedTestRequest(
+            @NotBlank @Size(max = 24) String decision) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AiProviderSummary(
+            @JsonAlias("provider_id") String providerId,
+            @JsonAlias("display_name") String displayName,
+            @JsonAlias("cost_tier") String costTier,
+            @JsonAlias("is_free_tier") boolean freeTier,
+            boolean configured,
+            String model,
+            @JsonAlias("env_vars") List<String> envVars,
+            @JsonAlias("free_quota_note") String freeQuotaNote,
+            @JsonAlias("signup_url") String signupUrl) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record AiProvidersCatalogResponse(
+            @JsonAlias("free_only_default") boolean freeOnlyDefault,
+            List<AiProviderSummary> providers) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record AiChatResponse(
             @JsonAlias("project_key") String projectKey,
             String intent,
@@ -155,6 +277,12 @@ public final class AiAssistantDtos {
             @JsonAlias("code_fix") AiFixCodeResponse codeFix,
             AiOptimizeCodeResponse optimization,
             @JsonAlias("threat_overview") AiThreatResponse threatOverview,
+            @JsonAlias("root_cause_report") AiRootCauseResponse rootCauseReport,
+            @JsonAlias("generated_tests") AiGenerateTestsResponse generatedTests,
+            @JsonAlias("agent_provider") String agentProvider,
+            @JsonAlias("agent_model") String agentModel,
+            @JsonAlias("agent_cost_tier") String agentCostTier,
+            @JsonAlias("attempted_providers") List<String> attemptedProviders,
             @JsonAlias("suggested_prompts") List<String> suggestedPrompts,
             @JsonAlias("safety_notice") String safetyNotice) {
     }

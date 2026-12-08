@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
+import { AiCopilotView } from './components/views/AiCopilotView';
+import { MonitorView } from './components/views/MonitorView';
 
 describe('SentinelX Enterprise Security & QA Platform', () => {
   beforeEach(() => {
@@ -1015,5 +1017,352 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Live Monitor' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Run QA Engine' }));
     expect(await screen.findByRole('button', { name: /Trace \(\.zip\)/i })).toBeInTheDocument();
+  });
+
+  it('renders Root-Cause Analyzer and AI Test Generator with human review controls', async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/ai/root-cause')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                reportId: 501,
+                projectKey: 'DEMO',
+                engine: 'BUILTIN_AI_RCA_ENGINE',
+                primaryCategory: 'LOCATOR_DRIFT',
+                faithfulnessScore: 1.0,
+                observedFactsCount: 1,
+                inferredCount: 0,
+                hypothesesCount: 0,
+                correlatedSignals: ['QA_UI_LOCATOR_DRIFT'],
+                hypotheses: [
+                  {
+                    hypothesisId: 'RCA-01',
+                    category: 'LOCATOR_DRIFT',
+                    title: 'UI selector refactored from legacy id',
+                    evidenceLevel: 'CONFIRMED',
+                    confidence: 0.93,
+                    rootCauseSummary: 'Fallback resolved data-testid locator.',
+                    causalChain: ['Primary #old-btn absent'],
+                    evidenceRefs: [
+                      {
+                        sourceType: 'EXECUTION',
+                        refId: 'QA-UI-01',
+                        snippet: '#old-btn -> [data-testid="submit"]',
+                      },
+                    ],
+                    recommendedAction: 'Update suite selector to data-testid.',
+                    verificationStep: 'Re-run UI_TESTING.',
+                  },
+                ],
+                executiveSummary: 'Primary Root Cause: [CONFIRMED] UI selector refactored.',
+                safetyNotice: 'EVIDENCE-GROUNDED AI RCA',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/ai/generate-tests')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                projectKey: 'DEMO',
+                engine: 'BUILTIN_AI_TEST_GENERATOR',
+                generatedCount: 1,
+                skippedDuplicateCount: 1,
+                skippedDestructiveCount: 1,
+                testCases: [
+                  {
+                    id: 77,
+                    specKey: 'AI-GEN-API-01',
+                    suiteType: 'API',
+                    title: 'AuthZ verification on /api/admin',
+                    priority: 'P0',
+                    framework: 'REST_ASSURED',
+                    rationale: 'Guards admin endpoint against token bypass.',
+                    evidenceLevel: 'CONFIRMED',
+                    citedRefs: ['VULN#12'],
+                    stepsOrAssertions: ['GET /api/admin -> 401'],
+                    codePreview: 'assertEquals(401, res.statusCode());',
+                    dedupFingerprint: 'fp-demo-1',
+                    requiresHumanReview: true,
+                    reviewStatus: 'PENDING_REVIEW',
+                  },
+                ],
+                guardrailsApplied: ['ANTI_DUPLICATE_SHA256_DEDUP'],
+                safetyNotice: 'AI-GENERATED TEST SPECS · REQUIRES HUMAN REVIEW',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/ai/generated-tests')) {
+        return Promise.resolve(new Response(JSON.stringify({ success: true, data: [] }), { status: 200 }));
+      }
+      if (url.endsWith('/ai/providers')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                freeOnlyDefault: true,
+                providers: [
+                  {
+                    providerId: 'gemini',
+                    displayName: 'Google Gemini (AI Studio)',
+                    costTier: 'FREE_TIER',
+                    freeTier: true,
+                    configured: true,
+                    model: 'gemini-2.0-flash',
+                    envVars: ['GEMINI_API_KEY'],
+                    freeQuotaNote: 'Free tier',
+                    signupUrl: 'https://aistudio.google.com/apikey',
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/ai/generated-tests/77/review') && init?.method === 'PATCH') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                id: 77,
+                specKey: 'AI-GEN-API-01',
+                suiteType: 'API',
+                title: 'AuthZ verification on /api/admin',
+                priority: 'P0',
+                framework: 'REST_ASSURED',
+                rationale: 'Guards admin endpoint against token bypass.',
+                evidenceLevel: 'CONFIRMED',
+                citedRefs: [],
+                stepsOrAssertions: [],
+                codePreview: 'assertEquals(401, res.statusCode());',
+                dedupFingerprint: 'fp-demo-1',
+                requiresHumanReview: false,
+                reviewStatus: 'APPROVED',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AiCopilotView
+        token="demo-token"
+        projectKey="DEMO"
+        vulnerabilities={[]}
+        bugs={[]}
+        onGoToRetest={vi.fn()}
+        onStatus={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByLabelText(/Select AI agent provider/i)).toBeInTheDocument();
+    expect(screen.getByText(/Enforce Free-Tier Only Guard \(\$0 Cost\)/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Root-Cause Analyzer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run Evidence-Grounded RCA' }));
+    expect(await screen.findByText(/EXECUTION:QA-UI-01/i)).toBeInTheDocument();
+    expect(screen.getByText('100%')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'AI Test Generator' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate Reviewable Test Specs' }));
+    expect(await screen.findByText(/AuthZ verification on \/api\/admin/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Approve & Promote to Suite/i }));
+    expect(await screen.findByText('APPROVED')).toBeInTheDocument();
+  });
+
+  it('renders evidence collector vault and execution job lifecycle queue inside MonitorView', async () => {
+    const mockFetch = vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      if (url.endsWith('/qa-results')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                assessment: {
+                  id: 1,
+                  assessmentKey: 'ASM-JOB1',
+                  organizationSlug: 'ws-dev',
+                  projectKey: 'DEMO',
+                  assetId: 10,
+                  assetName: 'Demo Web',
+                  targetUrl: 'http://localhost:3001',
+                  repositoryUrl: null,
+                  mode: 'FULL',
+                  categories: ['UI_TESTING', 'API_TESTING'],
+                  status: 'COMPLETED',
+                  triggerSource: 'DASHBOARD',
+                  parentAssessmentKey: null,
+                  triggeredByUsername: 'admin',
+                  summary: {},
+                  startedAt: null,
+                  completedAt: null,
+                  createdAt: '2026-12-08T00:00:00Z',
+                },
+                passedCount: 3,
+                failedCount: 0,
+                skippedCount: 0,
+                totalDurationMs: 210,
+                p95LatencyMs: 22,
+                accessibilityScore: 96,
+                executions: [],
+                bugs: [],
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/artifacts')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 99,
+                  artifactType: 'OPENAPI_MUTATION_JSON',
+                  fileName: 'ASM-JOB1-openapi-contract.json',
+                  contentType: 'application/json',
+                  byteSize: 1024,
+                  sha256Digest: 'abcdef0123456789',
+                  storageBackend: 'POSTGRES_INLINE',
+                  downloadUrl: '/api/v1/assessments/ASM-JOB1/artifacts/99/download',
+                  createdAt: '2026-12-08T00:01:00Z',
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/api/v1/projects/DEMO/jobs') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 50,
+                  jobKey: 'JOB-QUEUE99',
+                  projectKey: 'DEMO',
+                  assessmentKey: 'ASM-JOB1',
+                  jobType: 'QA_FULL_SUITE',
+                  executionTarget: 'SELF_HOSTED_AGENT',
+                  assignedAgentKey: 'runner-local-01',
+                  status: 'QUEUED',
+                  priority: 'NORMAL',
+                  attemptCount: 0,
+                  maxRetries: 1,
+                  timeoutSeconds: 120,
+                  failureReason: null,
+                  sandboxPolicy: { user: '10001:10001' },
+                  resultSummary: {},
+                  queuedAt: '2026-12-08T00:00:00Z',
+                  leasedAt: null,
+                  startedAt: null,
+                  completedAt: null,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/api/v1/jobs/JOB-QUEUE99/cancel') && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: {
+                id: 50,
+                jobKey: 'JOB-QUEUE99',
+                projectKey: 'DEMO',
+                assessmentKey: 'ASM-JOB1',
+                jobType: 'QA_FULL_SUITE',
+                executionTarget: 'SELF_HOSTED_AGENT',
+                assignedAgentKey: 'runner-local-01',
+                status: 'CANCELLED',
+                priority: 'NORMAL',
+                attemptCount: 0,
+                maxRetries: 1,
+                timeoutSeconds: 120,
+                failureReason: 'Cancelled by user admin',
+                sandboxPolicy: { user: '10001:10001' },
+                resultSummary: {},
+                queuedAt: '2026-12-08T00:00:00Z',
+                leasedAt: null,
+                startedAt: null,
+                completedAt: '2026-12-08T00:02:00Z',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ success: true, data: {} }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', mockFetch);
+
+    render(
+      <MonitorView
+        token="demo-token"
+        projectKey="DEMO"
+        assessments={[
+          {
+            id: 1,
+            assessmentKey: 'ASM-JOB1',
+            organizationSlug: 'ws-dev',
+            projectKey: 'DEMO',
+            assetId: 10,
+            assetName: 'Demo Web',
+            targetUrl: 'http://localhost:3001',
+            repositoryUrl: null,
+            mode: 'FULL',
+            categories: ['UI_TESTING', 'API_TESTING'],
+            status: 'COMPLETED',
+            triggerSource: 'DASHBOARD',
+            parentAssessmentKey: null,
+            triggeredByUsername: 'admin',
+            summary: {},
+            startedAt: null,
+            completedAt: null,
+            createdAt: '2026-12-08T00:00:00Z',
+          },
+        ]}
+        selectedAssessmentKey="ASM-JOB1"
+        onSelectAssessmentKey={vi.fn()}
+        auditLogs={[]}
+        canRun={true}
+        onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onStatus={vi.fn()}
+        onError={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('ASM-JOB1-openapi-contract.json')).toBeInTheDocument();
+    expect(screen.getByText('JOB-QUEUE99')).toBeInTheDocument();
+    expect(screen.getByLabelText('Monitor QA Engine Selector')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('CANCELLED')).toBeInTheDocument();
   });
 });

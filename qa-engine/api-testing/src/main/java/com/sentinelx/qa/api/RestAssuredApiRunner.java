@@ -23,14 +23,15 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Executes fail-closed REST Assured API checks strictly against scope-authorized targets.
+ * Executes fail-closed REST Assured API checks strictly against
+ * scope-authorized targets.
  */
 public final class RestAssuredApiRunner {
 
     private static final int DEFAULT_TIMEOUT_MS = 10_000;
     private static final ObjectMapper JSON_VALIDATOR = new ObjectMapper();
-    private static final Set<String> CONTRACT_METHODS =
-            Set.of("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE");
+    private static final Set<String> CONTRACT_METHODS = Set.of("GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH",
+            "DELETE");
 
     private final TargetScopeGuard scopeGuard;
     private final int timeoutMs;
@@ -45,15 +46,18 @@ public final class RestAssuredApiRunner {
     }
 
     /**
-     * Sends a scoped HTTP GET or OPTIONS request with redirects disabled to prevent SSRF pivots.
+     * Sends a scoped HTTP GET or OPTIONS request with redirects disabled to prevent
+     * SSRF pivots.
      */
     public ApiProbeResult probeEndpoint(String targetUrl, String method) {
         scopeGuard.assertAuthorized(targetUrl);
         String normalizedMethod = method == null || method.isBlank()
                 ? "GET"
                 : method.trim().toUpperCase(Locale.ROOT);
-        if (!normalizedMethod.equals("GET") && !normalizedMethod.equals("HEAD") && !normalizedMethod.equals("OPTIONS")) {
-            throw new IllegalArgumentException("Read-only QA probe only allows GET, HEAD, or OPTIONS: " + normalizedMethod);
+        if (!normalizedMethod.equals("GET") && !normalizedMethod.equals("HEAD")
+                && !normalizedMethod.equals("OPTIONS")) {
+            throw new IllegalArgumentException(
+                    "Read-only QA probe only allows GET, HEAD, or OPTIONS: " + normalizedMethod);
         }
 
         RestAssuredConfig config = buildRestAssuredConfig();
@@ -134,7 +138,8 @@ public final class RestAssuredApiRunner {
     }
 
     /**
-     * Executes scoped GET/POST/PUT/PATCH/DELETE request and validates status band and JSON schema contract.
+     * Executes scoped GET/POST/PUT/PATCH/DELETE request and validates status band
+     * and JSON schema contract.
      */
     public ApiProbeResult probeWithContract(
             String targetUrl,
@@ -169,7 +174,8 @@ public final class RestAssuredApiRunner {
             String contractError = statusOk ? validateContract(contentType, bodyBytes, schema) : null;
             boolean passed = statusOk && contractError == null;
             String failure = !statusOk
-                    ? "Endpoint returned HTTP " + statusCode + " outside expected [" + minStatus + ".." + maxStatus + "]"
+                    ? "Endpoint returned HTTP " + statusCode + " outside expected [" + minStatus + ".." + maxStatus
+                            + "]"
                     : contractError;
             return new ApiProbeResult(
                     targetUrl,
@@ -197,7 +203,8 @@ public final class RestAssuredApiRunner {
     }
 
     /**
-     * Probes common OpenAPI/Swagger endpoints on baseUrl and validates safe GET paths defined in the schema.
+     * Probes common OpenAPI/Swagger endpoints on baseUrl and validates safe GET
+     * paths defined in the schema.
      */
     public ApiProbeResult discoverAndValidateOpenApi(String baseUrl) {
         scopeGuard.assertAuthorized(baseUrl);
@@ -261,6 +268,82 @@ public final class RestAssuredApiRunner {
                 true,
                 "No OpenAPI specification exposed on /openapi.json or /v3/api-docs",
                 Map.of());
+    }
+
+    /**
+     * Discovers (or uses explicit) OpenAPI 3.x / Swagger 2.0 specification, validates schemas, and runs safe mutations.
+     */
+    public ApiContractMutationReport validateOpenApiContractAndMutations(
+            String baseUrl,
+            String explicitSpecUrlOrJson,
+            boolean runMutations) {
+        scopeGuard.assertAuthorized(baseUrl);
+        URI rootOrigin = URI.create(baseUrl.trim()).resolve("/");
+        RestAssuredConfig config = buildRestAssuredConfig();
+        String resolvedSpecUrl = null;
+        String rawSpecJson = null;
+
+        if (explicitSpecUrlOrJson != null && !explicitSpecUrlOrJson.isBlank()) {
+            String trimmed = explicitSpecUrlOrJson.trim();
+            if (trimmed.startsWith("{")) {
+                resolvedSpecUrl = baseUrl + "#inline-spec";
+                rawSpecJson = trimmed;
+            } else {
+                URI explicitUri = trimmed.contains("://") ? URI.create(trimmed) : rootOrigin.resolve(trimmed);
+                scopeGuard.assertAuthorized(explicitUri.toString());
+                try {
+                    Response resp = executeWithDualStackFallback(config, explicitUri, "GET", null, Map.of());
+                    if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                        resolvedSpecUrl = explicitUri.toString();
+                        rawSpecJson = new String(resp.asByteArray(), StandardCharsets.UTF_8);
+                    }
+                } catch (Exception ignored) {
+                    // Fall through to standard discovery paths.
+                }
+            }
+        }
+
+        if (rawSpecJson == null) {
+            for (String candidatePath : List.of("/openapi.json", "/v3/api-docs", "/swagger.json")) {
+                URI specUri = rootOrigin.resolve(candidatePath);
+                scopeGuard.assertAuthorized(specUri.toString());
+                try {
+                    Response resp = executeWithDualStackFallback(config, specUri, "GET", null, Map.of());
+                    if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
+                        String body = new String(resp.asByteArray(), StandardCharsets.UTF_8);
+                        if (body.contains("\"paths\"")) {
+                            resolvedSpecUrl = specUri.toString();
+                            rawSpecJson = body;
+                            break;
+                        }
+                    }
+                } catch (Exception ignored) {
+                    // Probe next standard OpenAPI discovery path.
+                }
+            }
+        }
+
+        if (rawSpecJson == null || rawSpecJson.isBlank()) {
+            return new ApiContractMutationReport(
+                    rootOrigin.toString(),
+                    "NONE",
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1L,
+                    true,
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    "No OpenAPI specification exposed on /openapi.json, /v3/api-docs, or /swagger.json");
+        }
+
+        ApiMutationEngine mutationEngine = new ApiMutationEngine(scopeGuard, timeoutMs);
+        return mutationEngine.validateAndMutate(baseUrl, resolvedSpecUrl, rawSpecJson, runMutations);
     }
 
     private static Response executeWithDualStackFallback(
@@ -372,5 +455,121 @@ public final class RestAssuredApiRunner {
         } catch (JsonProcessingException ex) {
             return "Response declared application/json but payload is malformed JSON";
         }
+    }
+
+    /**
+     * Executes non-destructive boundary query, unsupported media-type, and
+     * malformed JSON resilience probes.
+     */
+    public ApiNegativeProbeReport runNegativeAndBoundaryProbes(String baseUrl, List<String> paths) {
+        scopeGuard.assertAuthorized(baseUrl);
+        long startNanos = System.nanoTime();
+        URI base = URI.create(baseUrl.trim());
+        URI targetBase = (paths != null && !paths.isEmpty() && paths.getFirst() != null && !paths.getFirst().isBlank())
+                ? base.resolve(paths.getFirst().trim())
+                : base;
+        scopeGuard.assertAuthorized(targetBase.toString());
+
+        RestAssuredConfig config = buildRestAssuredConfig();
+        List<String> findings = new ArrayList<>();
+        int executed = 0;
+        int unhandled5xx = 0;
+        int traceDisclosures = 0;
+
+        String separator = targetBase.getQuery() == null ? "?" : "&";
+        URI boundaryUri = URI.create(targetBase + separator + "limit=-1&page=999999");
+        scopeGuard.assertAuthorized(boundaryUri.toString());
+        Response boundaryResp = executeNegativeStep(config, boundaryUri, "GET", null, Map.of());
+        if (boundaryResp != null) {
+            executed++;
+            int code = boundaryResp.statusCode();
+            String body = safeLowerBody(boundaryResp);
+            if (code >= 500) {
+                unhandled5xx++;
+                findings.add("Boundary query probe (" + boundaryUri + ") returned HTTP " + code);
+            }
+            if (containsExceptionSignature(body)) {
+                traceDisclosures++;
+                findings.add("Boundary query probe exposed server exception trace on " + boundaryUri);
+            }
+        }
+
+        Response malformedResp = executeNegativeStep(
+                config,
+                targetBase,
+                "POST",
+                "{invalid_json_boundary",
+                Map.of("Accept", "application/json"));
+        if (malformedResp != null) {
+            executed++;
+            int code = malformedResp.statusCode();
+            String body = safeLowerBody(malformedResp);
+            if (code >= 500) {
+                unhandled5xx++;
+                findings.add("Malformed JSON POST probe returned unhandled HTTP " + code);
+            }
+            if (containsExceptionSignature(body)) {
+                traceDisclosures++;
+                findings.add("Malformed JSON POST probe leaked stack trace details");
+            }
+        }
+
+        Response mediaTypeResp = executeNegativeStep(
+                config,
+                targetBase,
+                "GET",
+                null,
+                Map.of("Accept", "application/x-sentinelx-invalid"));
+        if (mediaTypeResp != null) {
+            executed++;
+            int code = mediaTypeResp.statusCode();
+            if (code >= 500) {
+                unhandled5xx++;
+                findings.add("Unsupported Accept header probe triggered HTTP " + code);
+            }
+        }
+
+        long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+        boolean passed = unhandled5xx == 0 && traceDisclosures == 0;
+        String summary = passed
+                ? "Executed " + executed + " boundary/negative API resilience probe(s) cleanly"
+                : String.join("; ", findings);
+        return new ApiNegativeProbeReport(
+                targetBase.toString(),
+                executed,
+                unhandled5xx,
+                traceDisclosures,
+                durationMs,
+                passed,
+                List.copyOf(findings),
+                summary);
+    }
+
+    private static Response executeNegativeStep(
+            RestAssuredConfig config,
+            URI uri,
+            String method,
+            String rawBody,
+            Map<String, String> headers) {
+        try {
+            return executeWithDualStackFallback(config, uri, method, rawBody, headers);
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static String safeLowerBody(Response resp) {
+        byte[] bytes = resp.asByteArray();
+        if (bytes == null || bytes.length == 0) {
+            return "";
+        }
+        return new String(bytes, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean containsExceptionSignature(String lowerBody) {
+        return lowerBody.contains("nullpointerexception")
+                || lowerBody.contains("traceback (most recent call last)")
+                || lowerBody.contains("sqlsyntaxerrorexception")
+                || lowerBody.contains("at org.springframework.");
     }
 }

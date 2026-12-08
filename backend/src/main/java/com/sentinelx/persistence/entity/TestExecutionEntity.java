@@ -64,6 +64,20 @@ public class TestExecutionEntity {
     @Column(name = "trace_path", length = 512)
     private String tracePath;
 
+    @Size(max = 32)
+    @Column(name = "failure_category", length = 32)
+    private String failureCategory;
+
+    @Column(name = "healed_locator_count", nullable = false)
+    private int healedLocatorCount;
+
+    @Column(name = "healing_summary", columnDefinition = "text")
+    private String healingSummary;
+
+    @Size(max = 64)
+    @Column(name = "dom_digest", length = 64)
+    private String domDigest;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "executed_by")
     private UserEntity executedBy;
@@ -169,6 +183,38 @@ public class TestExecutionEntity {
 
     public Instant getExecutedAt() {
         return executedAt;
+    }
+
+    public String getFailureCategory() {
+        return failureCategory;
+    }
+
+    public void setFailureCategory(String failureCategory) {
+        this.failureCategory = failureCategory;
+    }
+
+    public int getHealedLocatorCount() {
+        return healedLocatorCount;
+    }
+
+    public void setHealedLocatorCount(int healedLocatorCount) {
+        this.healedLocatorCount = healedLocatorCount;
+    }
+
+    public String getHealingSummary() {
+        return healingSummary;
+    }
+
+    public void setHealingSummary(String healingSummary) {
+        this.healingSummary = healingSummary;
+    }
+
+    public String getDomDigest() {
+        return domDigest;
+    }
+
+    public void setDomDigest(String domDigest) {
+        this.domDigest = domDigest;
     }
 }
 

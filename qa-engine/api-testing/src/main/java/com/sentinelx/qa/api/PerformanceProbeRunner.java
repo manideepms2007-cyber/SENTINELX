@@ -112,6 +112,27 @@ public final class PerformanceProbeRunner {
                 failureReason);
     }
 
+    /**
+     * Profiles latency budgets sequentially across up to 8 scope-authorized API endpoints.
+     */
+    public List<PerformanceMetrics> profileEndpoints(
+            List<String> targetUrls,
+            int samplesPerEndpoint,
+            long p95BudgetMs) {
+        if (targetUrls == null || targetUrls.isEmpty()) {
+            return List.of();
+        }
+        List<PerformanceMetrics> metrics = new ArrayList<>();
+        int limit = Math.min(targetUrls.size(), 8);
+        for (int i = 0; i < limit; i++) {
+            String candidate = targetUrls.get(i);
+            if (candidate != null && !candidate.isBlank()) {
+                metrics.add(measure(candidate.trim(), samplesPerEndpoint, p95BudgetMs));
+            }
+        }
+        return List.copyOf(metrics);
+    }
+
     private HttpResponse<byte[]> sendSample(URI uri) throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .GET()

@@ -16,6 +16,7 @@ All ports bind strictly to `127.0.0.1` by default, with memory caps designed to 
 | `events` | Apache Kafka 4.0 KRaft | `sentinelx-kafka` | `9092` (Kafka) |
 | `lab` | OWASP Juice Shop + OWASP ZAP Daemon | `sentinelx-juice-shop`, `sentinelx-zap` | `3001` (Juice Shop), `8090` (ZAP) |
 | `monitoring` | Prometheus v2.55.1 + Grafana 11.3 | `sentinelx-prometheus`, `sentinelx-grafana` | `9090` (Prometheus), `3000` (Grafana) |
+| `qa-runner` | Hardened Non-Root Browser & API Sandbox | `sentinelx-qa-runner` | Outbound only on `sentinelx-lab-net` (optional `user 10001`) |
 
 ### Network Isolation
 - Core datastores (`postgres`, `redis`, `mongodb`, `neo4j`, `kafka`, `prometheus`, `grafana`) communicate on `sentinelx-net`.
@@ -50,6 +51,7 @@ All service images drop root privileges and run under dedicated UID `10001` (or 
 |---|---|---|---|
 | `infrastructure/docker/backend.Dockerfile` | Multi-stage Maven + Temurin 21 JRE Jammy | `USER 10001:10001` | `8080` (`GET /actuator/health`) |
 | `infrastructure/docker/security-worker.Dockerfile` | `python:3.12-slim` + `uvicorn` | `USER 10001:10001` | `8000` (`GET /health`) |
+| `infrastructure/docker/qa-runner.Dockerfile` | `mcr.microsoft.com/playwright/python` + Temurin 21 JRE | `USER 10001:10001` | Ephemeral non-root container (`cap-drop ALL`, `read-only`) |
 | `infrastructure/docker/frontend.Dockerfile` | Node 22 build -> `nginxinc/nginx-unprivileged:1.27-alpine` | Unprivileged Nginx | `8080` (`GET /`) |
 
 ### Building Individual Images
@@ -57,7 +59,16 @@ All service images drop root privileges and run under dedicated UID `10001` (or 
 ```powershell
 docker build -f infrastructure/docker/backend.Dockerfile -t sentinelx/backend:latest .
 docker build -f infrastructure/docker/security-worker.Dockerfile -t sentinelx/security-worker:latest .
+docker build -f infrastructure/docker/qa-runner.Dockerfile -t sentinelx/qa-runner:latest .
 docker build -f infrastructure/docker/frontend.Dockerfile -t sentinelx/frontend:latest .
+```
+
+### Launching a Self-Hosted Runner Agent
+
+Register an agent in **Targets -> Self-Hosted Runner Agents**, copy its one-time `sx_agent_*` token, and run:
+
+```powershell
+uv run --no-sync python -m sentinelx_security.agent_runner --server http://localhost:8080 --agent-key runner-local-01 --token sx_agent_...
 ```
 
 Verify Docker Compose configuration syntax without starting containers:

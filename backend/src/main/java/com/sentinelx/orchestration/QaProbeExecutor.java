@@ -1,13 +1,16 @@
 package com.sentinelx.orchestration;
 
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.JourneyStepPayload;
 import com.sentinelx.qa.api.TargetScopeGuard;
 import com.sentinelx.qa.regression.QaAssessmentCoordinator;
 import com.sentinelx.qa.regression.QaCategoryRunSpec;
+import com.sentinelx.qa.regression.QaCollectedArtifact;
 import com.sentinelx.qa.regression.QaDefectFinding;
 import com.sentinelx.qa.regression.QaExecutedCheck;
 import com.sentinelx.qa.regression.QaSuiteReport;
 import com.sentinelx.qa.regression.RegressionSuiteContext;
 import com.sentinelx.qa.ui.UiDriverConfig;
+import com.sentinelx.qa.ui.UiJourneyStep;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -81,6 +84,43 @@ public class QaProbeExecutor {
             boolean captureTrace,
             boolean executeMultiStepJourney,
             Map<String, String> parentCheckStatuses) {
+        return executeProbes(
+                assessmentKey,
+                mode,
+                rawTargetUrl,
+                categories,
+                p95BudgetMs,
+                captureScreenshot,
+                enableBrowserCapture,
+                parentAssessmentKey,
+                captureTrace,
+                executeMultiStepJourney,
+                parentCheckStatuses,
+                "PLAYWRIGHT",
+                List.of(),
+                null,
+                false);
+    }
+
+    /**
+     * Executes full multi-engine QA checks (Playwright, Selenium, OpenAPI schema & safe mutation tests).
+     */
+    public ProbeBatchOutcome executeProbes(
+            String assessmentKey,
+            String mode,
+            String rawTargetUrl,
+            Set<String> categories,
+            long p95BudgetMs,
+            boolean captureScreenshot,
+            boolean enableBrowserCapture,
+            String parentAssessmentKey,
+            boolean captureTrace,
+            boolean executeMultiStepJourney,
+            Map<String, String> parentCheckStatuses,
+            String uiEngine,
+            List<JourneyStepPayload> journeySteps,
+            String openApiSpecUrl,
+            boolean runApiMutations) {
         String safeKey = normalizeAssessmentSegment(assessmentKey);
         Path assessmentShotDir = screenshotRootDir.resolve(safeKey).normalize();
         if (!assessmentShotDir.startsWith(screenshotRootDir)) {
@@ -109,6 +149,12 @@ public class QaProbeExecutor {
                 scopeGuard);
         QaAssessmentCoordinator coordinator = new QaAssessmentCoordinator(context);
 
+        List<UiJourneyStep> mappedSteps = journeySteps == null
+                ? List.of()
+                : journeySteps.stream()
+                        .map(s -> new UiJourneyStep(s.action(), s.selector(), s.value(), s.expectedText()))
+                        .toList();
+
         List<String> requestedCategories = categories == null ? List.of() : new ArrayList<>(categories);
         QaCategoryRunSpec runSpec = new QaCategoryRunSpec(
                 safeKey,
@@ -118,7 +164,9 @@ public class QaProbeExecutor {
                 p95BudgetMs,
                 mode,
                 captureScreenshot,
-                parentAssessmentKey).withExecutionOptions(captureTrace, executeMultiStepJourney, parentCheckStatuses);
+                parentAssessmentKey)
+                .withExecutionOptions(captureTrace, executeMultiStepJourney, parentCheckStatuses)
+                .withAdvancedOptions(uiEngine, mappedSteps, openApiSpecUrl, runApiMutations);
 
         QaSuiteReport report = coordinator.execute(runSpec);
         List<ExecutedCheck> checks = report.checks().stream()
@@ -127,6 +175,11 @@ public class QaProbeExecutor {
         List<DetectedDefect> defects = report.defects().stream()
                 .map(QaProbeExecutor::mapDefect)
                 .toList();
+        List<CollectedArtifact> artifacts = report.artifacts() == null
+                ? List.of()
+                : report.artifacts().stream()
+                        .map(QaProbeExecutor::mapArtifact)
+                        .toList();
 
         return new ProbeBatchOutcome(
                 report.passedCount(),
@@ -136,7 +189,9 @@ public class QaProbeExecutor {
                 report.p95LatencyMs(),
                 report.accessibilityScore(),
                 checks,
-                defects);
+                defects,
+                artifacts,
+                report.openApiMutationReportJson());
     }
 
     private static TargetScopeGuard buildScopeGuard(String rawTargetUrl) {
@@ -170,7 +225,11 @@ public class QaProbeExecutor {
                 check.clientName(),
                 check.failureReason(),
                 screenshotFile,
-                traceFile);
+                traceFile,
+                check.failureCategory(),
+                check.healedLocatorCount(),
+                check.healingSummary(),
+                check.domDigest());
     }
 
     private static DetectedDefect mapDefect(QaDefectFinding defect) {
@@ -179,6 +238,15 @@ public class QaProbeExecutor {
                 defect.description(),
                 defect.severity(),
                 defect.caseKey());
+    }
+
+    private static CollectedArtifact mapArtifact(QaCollectedArtifact art) {
+        return new CollectedArtifact(
+                art.artifactType(),
+                art.fileName(),
+                art.contentType(),
+                art.localPath(),
+                art.inlineContent());
     }
 
     private static String normalizeArtifactFileName(String rawPath, Path assessmentShotDir, Pattern allowedPattern) {
@@ -206,7 +274,26 @@ public class QaProbeExecutor {
             String browserOrClient,
             String failureReason,
             String screenshotFileName,
-            String traceFileName) {
+            String traceFileName,
+            String failureCategory,
+            int healedLocatorCount,
+            String healingSummary,
+            String domDigest) {
+
+        public ExecutedCheck(
+                String caseKey,
+                String title,
+                String suiteType,
+                String priority,
+                String status,
+                long durationMs,
+                String browserOrClient,
+                String failureReason,
+                String screenshotFileName,
+                String traceFileName) {
+            this(caseKey, title, suiteType, priority, status, durationMs, browserOrClient,
+                    failureReason, screenshotFileName, traceFileName, null, 0, null, null);
+        }
 
         public ExecutedCheck(
                 String caseKey,
@@ -219,7 +306,7 @@ public class QaProbeExecutor {
                 String failureReason,
                 String screenshotFileName) {
             this(caseKey, title, suiteType, priority, status, durationMs, browserOrClient,
-                    failureReason, screenshotFileName, null);
+                    failureReason, screenshotFileName, null, null, 0, null, null);
         }
     }
 
@@ -230,6 +317,14 @@ public class QaProbeExecutor {
             String caseKey) {
     }
 
+    public record CollectedArtifact(
+            String artifactType,
+            String fileName,
+            String contentType,
+            String localPath,
+            String inlineContent) {
+    }
+
     public record ProbeBatchOutcome(
             int passedCount,
             int failedCount,
@@ -238,6 +333,21 @@ public class QaProbeExecutor {
             long p95LatencyMs,
             int accessibilityScore,
             List<ExecutedCheck> checks,
-            List<DetectedDefect> defects) {
+            List<DetectedDefect> defects,
+            List<CollectedArtifact> artifacts,
+            String openApiMutationReportJson) {
+
+        public ProbeBatchOutcome(
+                int passedCount,
+                int failedCount,
+                int skippedCount,
+                long totalDurationMs,
+                long p95LatencyMs,
+                int accessibilityScore,
+                List<ExecutedCheck> checks,
+                List<DetectedDefect> defects) {
+            this(passedCount, failedCount, skippedCount, totalDurationMs, p95LatencyMs,
+                    accessibilityScore, checks, defects, List.of(), null);
+        }
     }
 }

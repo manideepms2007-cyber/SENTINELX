@@ -46,10 +46,13 @@ The Control Plane (`backend/`) exposes REST endpoints under `/api/v1` returning 
 | `GET` | `/api/v1/orgs/{slug}/api-keys` | Org Owner/Admin | List scoped CI/CD API key metadata |
 | `POST` | `/api/v1/orgs/{slug}/api-keys` | Org Owner/Admin | Mint new `sx_live_*` SHA-256 scoped key (returns plaintext once) |
 | `POST` | `/api/v1/orgs/{slug}/api-keys/{keyId}/revoke` | Org Owner/Admin | Revoke an active API key |
-| `GET` | `/api/v1/orgs/{slug}/agents` | Org Member | List self-hosted runner agents |
+| `GET` | `/api/v1/orgs/{slug}/agents` | Org Member | List self-hosted runner agents & active slots |
 | `POST` | `/api/v1/orgs/{slug}/agents/register` | Org Owner/Admin/Dev | Register runner agent (`sx_agent_*` token returned once) |
+| `POST` | `/api/v1/orgs/{slug}/agents/{agentKey}/rotate-token` | Org Owner/Admin | Rotate credential & invalidate prior token immediately |
 | `POST` | `/api/v1/orgs/{slug}/agents/{agentKey}/revoke` | Org Owner/Admin | Revoke a runner agent token |
 | `POST` | `/api/v1/agents/{agentKey}/heartbeat` | `X-SentinelX-Agent-Token` | Record runner agent heartbeat and active status |
+| `POST` | `/api/v1/agents/{agentKey}/jobs/poll` | `X-SentinelX-Agent-Token` | Atomically claim next org-scoped queued job with short-lived leaseToken |
+| `POST` | `/api/v1/agents/{agentKey}/jobs/{jobKey}/result` | `X-SentinelX-Agent-Token` | Submit sandbox checks & inline evidence artifacts for leased job |
 
 ---
 
@@ -78,8 +81,14 @@ The Control Plane (`backend/`) exposes REST endpoints under `/api/v1` returning 
 | `GET` / `POST` | `/api/v1/projects/{projectKey}/assessments` | List or launch assessment (`BLACK_BOX`, `WHITE_BOX`, `FULL`) |
 | `GET` | `/api/v1/assessments/{assessmentKey}` | Fetch assessment status and telemetry summary |
 | `POST` | `/api/v1/assessments/{assessmentKey}/retest` | Trigger child `RETEST` linked to `parentAssessmentKey` |
-| `POST` | `/api/v1/assessments/{assessmentKey}/execute-qa` | Execute UI/Playwright/Selenium/API/Performance/Accessibility probes |
-| `GET` | `/api/v1/assessments/{assessmentKey}/qa-results` | Fetch executed QA checks, metrics, and defects |
+| `POST` | `/api/v1/assessments/{assessmentKey}/execute-qa` | Execute Playwright/Selenium multi-step journeys, OpenAPI schema & safe mutation checks |
+| `GET` | `/api/v1/assessments/{assessmentKey}/qa-results` | Fetch executed QA checks, metrics, defects, and collected evidence index |
+| `POST` | `/api/v1/assessments/{assessmentKey}/jobs` | Queue an isolated sandbox or self-hosted agent job (`202 Accepted`) |
+| `GET` | `/api/v1/projects/{projectKey}/jobs` | List queued, leased, running, and completed execution jobs |
+| `GET` | `/api/v1/jobs/{jobKey}` | Fetch execution job status, sandbox policy, attempts, and telemetry |
+| `POST` | `/api/v1/jobs/{jobKey}/cancel` | Cancel an active queued/leased/running execution job |
+| `GET` | `/api/v1/assessments/{assessmentKey}/artifacts` | List all collected evidence artifacts (`PNG`, `ZIP`, `HAR`, `JSON`, `LOG`) |
+| `GET` | `/api/v1/assessments/{assessmentKey}/artifacts/{artifactId}/download` | Authenticated download stream for a specific QA evidence artifact |
 | `GET` | `/api/v1/assessments/{assessmentKey}/screenshots/{fileName}` | Download PNG failure/UI screenshot evidence |
 | `GET` | `/api/v1/assessments/{assessmentKey}/traces/{fileName}` | Download Playwright `.zip` execution trace archive |
 | `GET` | `/api/v1/projects/{projectKey}/bugs` | List persisted QA defect reports |
@@ -101,7 +110,7 @@ The Control Plane (`backend/`) exposes REST endpoints under `/api/v1` returning 
 ## Python Worker Internal Endpoints (`security-engine` on `:8000`)
 
 Mutation and analysis worker routes require `X-SentinelX-Worker-Token` header verification against `SENTINELX_WORKER_SHARED_TOKEN`:
-- `GET /health`, `GET /api/v1/engines`, `GET /api/v1/sandbox/policy`
+- `GET /health`, `GET /api/v1/engines`, `GET /api/v1/sandbox/policy`, `POST /api/v1/sandbox/execute`
 - `POST /api/v1/discover/target`, `POST /api/v1/scope/validate`
-- `POST /api/v1/scans/whitebox`, `POST /api/v1/scans/blackbox`
-- `POST /api/v1/ai/threats`, `POST /api/v1/ai/fix-code`, `POST /api/v1/ai/optimize-code`, `POST /api/v1/ai/chat`
+- `POST /api/v1/scans/whitebox`, `POST /api/v1/scans/blackbox`, `POST /api/v1/aspm/correlate`
+- `GET /api/v1/ai/providers`, `POST /api/v1/ai/threats`, `POST /api/v1/ai/fix-code`, `POST /api/v1/ai/optimize-code`, `POST /api/v1/ai/chat`, `POST /api/v1/ai/root-cause`, `POST /api/v1/ai/generate-tests`

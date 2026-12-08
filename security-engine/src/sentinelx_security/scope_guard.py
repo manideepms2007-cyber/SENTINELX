@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
+import socket
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,12 +38,37 @@ BLOCKED_METADATA_HOSTS = frozenset(
 
 _HEX_OR_INT_HOST = re.compile(r"^(?:0x[0-9a-f]+|\d+)$", re.IGNORECASE)
 _DEFAULT_SCHEME_PORTS = {"http": 80, "https": 443}
+_CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_IPV6_ULA_NET = ipaddress.ip_network("fc00::/7")
+_EXPLICIT_LOCAL_HOSTS = frozenset(
+    {"localhost", "127.0.0.1", "::1", "juice-shop", "sentinelx-backend"}
+)
 
 
 def _effective_port(scheme: str, explicit_port: int | None) -> int | None:
     if explicit_port is not None:
         return explicit_port
     return _DEFAULT_SCHEME_PORTS.get(scheme.lower())
+
+
+def _is_unsafe_ip(
+    ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    *,
+    allow_loopback: bool = True,
+) -> bool:
+    candidates = [ip_obj]
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        candidates.append(ip_obj.ipv4_mapped)
+    for addr in candidates:
+        if addr.is_unspecified or addr.is_link_local or addr.is_multicast:
+            return True
+        if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_NET:
+            return True
+        if isinstance(addr, ipaddress.IPv6Address) and addr in _IPV6_ULA_NET:
+            return True
+        if not allow_loopback and (addr.is_loopback or addr.is_private):
+            return True
+    return False
 
 
 def _is_blocked_ip_literal(host: str) -> str | None:
@@ -55,12 +81,36 @@ def _is_blocked_ip_literal(host: str) -> str | None:
         ip_obj = ipaddress.ip_address(stripped)
     except ValueError:
         return None
-    candidates = [ip_obj]
-    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
-        candidates.append(ip_obj.ipv4_mapped)
-    for addr in candidates:
-        if addr.is_unspecified or addr.is_link_local or addr.is_multicast:
-            return f"Blocked non-routable/metadata IP address '{host}'"
+    if _is_unsafe_ip(ip_obj, allow_loopback=True):
+        return f"Blocked non-routable/metadata/CGNAT IP address '{host}'"
+    return None
+
+
+def _is_dns_rebind_risk(host: str) -> str | None:
+    """Blocks domains whose DNS resolves to loopback, private, CGNAT, or metadata IPs."""
+    stripped = host.strip().lower().strip("[]")
+    if not stripped or stripped in _EXPLICIT_LOCAL_HOSTS or stripped.endswith(".local"):
+        return None
+    try:
+        ipaddress.ip_address(stripped)
+        return None
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(stripped, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return None
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        raw_ip = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved = ipaddress.ip_address(raw_ip)
+        except ValueError:
+            continue
+        if _is_unsafe_ip(resolved, allow_loopback=False):
+            return f"Blocked DNS resolution to internal/metadata IP '{raw_ip}' for host '{host}'"
     return None
 
 
@@ -160,6 +210,15 @@ class AllowlistGuard:
                 authorized=False,
                 host=host,
                 reason=blocked_reason,
+            )
+
+        rebind_reason = _is_dns_rebind_risk(host)
+        if rebind_reason is not None:
+            return ScopeValidationResult(
+                target=target,
+                authorized=False,
+                host=host,
+                reason=rebind_reason,
             )
 
         origin_key = (scheme, host, _effective_port(scheme, explicit_port))

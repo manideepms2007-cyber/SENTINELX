@@ -88,7 +88,7 @@ public class OwnershipProofVerifier {
         String origin = base.getScheme().toLowerCase(Locale.ROOT) + "://" + base.getHost()
                 + (base.getPort() > 0 ? ":" + base.getPort() : "");
         String proofUrl = origin + "/.well-known/sentinelx-verification.txt";
-        String body = fetchProofDocument(proofUrl, true);
+        String body = fetchProofDocument(proofUrl, isLoopbackTarget(baseUrlOrHost));
         if (!body.contains(expectedToken)) {
             throw new ScopeViolationException(
                     "Ownership verification failed: verification token not found at " + proofUrl);
@@ -149,7 +149,7 @@ public class OwnershipProofVerifier {
                     "GITHUB_APP verification requires github.com or an authorized loopback git mirror");
         }
 
-        String body = fetchProofDocument(proofUrl, true);
+        String body = fetchProofDocument(proofUrl, isLoopbackTarget(repositoryUrl));
         if (!body.contains(expectedToken)) {
             throw new ScopeViolationException(
                     "Ownership verification failed: .sentinelx-verify proof missing expected token at " + proofUrl);
@@ -227,9 +227,15 @@ public class OwnershipProofVerifier {
         try {
             InetAddress[] resolved = InetAddress.getAllByName(lower);
             for (InetAddress addr : resolved) {
+                byte[] raw = addr.getAddress();
+                boolean cgnat = raw.length == 4 && (raw[0] & 0xFF) == 100
+                        && (raw[1] & 0xFF) >= 64 && (raw[1] & 0xFF) <= 127;
+                boolean ipv6Ula = raw.length == 16 && (raw[0] & 0xFE) == 0xFC;
                 if (addr.isLinkLocalAddress()
                         || addr.isAnyLocalAddress()
                         || addr.isMulticastAddress()
+                        || cgnat
+                        || ipv6Ula
                         || (addr.isSiteLocalAddress() && !addr.isLoopbackAddress())) {
                     throw new ScopeViolationException(
                             "Blocked non-public IP resolution during ownership proof: " + lower);

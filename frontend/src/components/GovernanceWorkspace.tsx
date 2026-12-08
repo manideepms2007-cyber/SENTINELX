@@ -469,6 +469,7 @@ export function GovernanceWorkspace({
         <MonitorView
           key={selectedProject || 'none'}
           token={token}
+          projectKey={selectedProject}
           assessments={visibleAssessments}
           selectedAssessmentKey={selectedAssessmentKey}
           onSelectAssessmentKey={setSelectedAssessmentKey}

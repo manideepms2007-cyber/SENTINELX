@@ -2,6 +2,8 @@ package com.sentinelx.orchestration;
 
 import com.sentinelx.authentication.SentinelUserPrincipal;
 import com.sentinelx.common.ApiResponse;
+import com.sentinelx.orchestration.EvidenceCollectorService.LoadedArtifact;
+import com.sentinelx.orchestration.dto.ExecutionJobDtos.QaEvidenceArtifactSummary;
 import com.sentinelx.orchestration.dto.QaDtos.BugReportSummary;
 import com.sentinelx.orchestration.dto.QaDtos.ExecuteQaRequest;
 import com.sentinelx.orchestration.dto.QaDtos.QaAssessmentResultResponse;
@@ -9,6 +11,7 @@ import com.sentinelx.orchestration.dto.QaDtos.UpdateBugStatusRequest;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -22,16 +25,25 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Exposes automated QA execution, result inspection, screenshot artifacts, and defect triage endpoints.
+ * Exposes automated QA execution, result inspection, evidence artifacts, and defect triage endpoints.
  */
 @RestController
 @RequestMapping("/api/v1")
 public class QaAutomationController {
 
     private final QaAutomationService qaAutomationService;
+    private final EvidenceCollectorService evidenceCollectorService;
 
     public QaAutomationController(QaAutomationService qaAutomationService) {
+        this(qaAutomationService, null);
+    }
+
+    @Autowired
+    public QaAutomationController(
+            QaAutomationService qaAutomationService,
+            EvidenceCollectorService evidenceCollectorService) {
         this.qaAutomationService = qaAutomationService;
+        this.evidenceCollectorService = evidenceCollectorService;
     }
 
     @PostMapping("/assessments/{assessmentKey}/execute-qa")
@@ -72,6 +84,33 @@ public class QaAutomationController {
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + fileName + "\"")
                 .contentType(MediaType.parseMediaType("application/zip"))
                 .body(bytes);
+    }
+
+    @GetMapping("/assessments/{assessmentKey}/artifacts")
+    public ApiResponse<List<QaEvidenceArtifactSummary>> listArtifacts(
+            @PathVariable String assessmentKey,
+            @AuthenticationPrincipal SentinelUserPrincipal principal) {
+        List<QaEvidenceArtifactSummary> list = evidenceCollectorService == null
+                ? List.of()
+                : evidenceCollectorService.listArtifacts(assessmentKey, principal);
+        return ApiResponse.ok(list);
+    }
+
+    @GetMapping("/assessments/{assessmentKey}/artifacts/{artifactId}/download")
+    public ResponseEntity<byte[]> downloadArtifact(
+            @PathVariable String assessmentKey,
+            @PathVariable Long artifactId,
+            @AuthenticationPrincipal SentinelUserPrincipal principal) {
+        if (evidenceCollectorService == null) {
+            return ResponseEntity.notFound().build();
+        }
+        LoadedArtifact loaded = evidenceCollectorService.loadArtifactBytes(
+                assessmentKey, artifactId, principal);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        "attachment; filename=\"" + loaded.fileName() + "\"")
+                .contentType(MediaType.parseMediaType(loaded.contentType()))
+                .body(loaded.bytes());
     }
 
     @GetMapping("/projects/{projectKey}/bugs")

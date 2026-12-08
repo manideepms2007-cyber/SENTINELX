@@ -691,6 +691,21 @@ public class SecurityScanService {
         vuln.setHttpMethod(finding.httpMethod() != null ? truncate(finding.httpMethod(), 16) : null);
         vuln.setEvidence(finding.evidence());
         vuln.setRemediation(finding.remediation());
+        vuln.setReachabilityStatus(finding.reachabilityStatus() != null
+                ? truncate(finding.reachabilityStatus(), 48)
+                : null);
+        vuln.setEpssScore(finding.epssScore() != null
+                ? BigDecimal.valueOf(Math.max(0.0, Math.min(1.0, finding.epssScore())))
+                        .setScale(3, RoundingMode.HALF_UP)
+                : null);
+        vuln.setInCisaKev(Boolean.TRUE.equals(finding.inCisaKev()));
+        vuln.setAspmRiskScore(finding.aspmRiskScore() != null
+                ? BigDecimal.valueOf(Math.max(0.0, Math.min(100.0, finding.aspmRiskScore())))
+                        .setScale(1, RoundingMode.HALF_UP)
+                : null);
+        vuln.setAspmPriorityTier(finding.aspmPriorityTier() != null
+                ? truncate(finding.aspmPriorityTier(), 32)
+                : null);
         if ("RESOLVED".equals(vuln.getStatus())) {
             vuln.setStatus("OPEN");
         }
@@ -807,7 +822,12 @@ public class SecurityScanService {
                 v.getRemediation(),
                 v.isHumanVerified(),
                 v.getDetectedAt(),
-                v.getUpdatedAt());
+                v.getUpdatedAt(),
+                v.getReachabilityStatus(),
+                v.getEpssScore(),
+                v.isInCisaKev(),
+                v.getAspmRiskScore(),
+                v.getAspmPriorityTier());
     }
 
     private static String normalizeScanner(String scanner) {
@@ -816,7 +836,8 @@ public class SecurityScanService {
         }
         String norm = scanner.trim().toUpperCase(Locale.ROOT);
         return switch (norm) {
-            case "TRIVY", "GITLEAKS", "SEMGREP", "OWASP_ZAP", "API_SECURITY", "NMAP", "REST_ASSURED" -> norm;
+            case "TRIVY", "GITLEAKS", "SEMGREP", "OWASP_ZAP", "API_SECURITY",
+                    "AI_LLM_SECURITY", "NMAP", "REST_ASSURED" -> norm;
             default -> "SEMGREP";
         };
     }
@@ -825,6 +846,7 @@ public class SecurityScanService {
         return switch (scanner) {
             case "OWASP_ZAP" -> "VULNERABILITY";
             case "API_SECURITY" -> "API_SECURITY";
+            case "AI_LLM_SECURITY" -> "AI_LLM_SECURITY";
             case "TRIVY" -> "SCA";
             default -> "SAST";
         };

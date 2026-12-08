@@ -86,6 +86,12 @@ class NormalizedFinding:
     evidence: str | None = None
     category: str = "SECURITY_TESTING"
     fingerprint: str = ""
+    reachability_status: str | None = None
+    epss_score: float | None = None
+    in_cisa_kev: bool = False
+    aspm_risk_score: float | None = None
+    aspm_priority_tier: str | None = None
+    correlated_endpoints: list[str] = field(default_factory=list)
 
     def with_fingerprint(self) -> NormalizedFinding:
         if self.fingerprint:
@@ -122,6 +128,12 @@ class NormalizedFinding:
             evidence=self.evidence,
             category=self.category,
             fingerprint=f"{self.scanner.lower()}:{digest}",
+            reachability_status=self.reachability_status,
+            epss_score=self.epss_score,
+            in_cisa_kev=self.in_cisa_kev,
+            aspm_risk_score=self.aspm_risk_score,
+            aspm_priority_tier=self.aspm_priority_tier,
+            correlated_endpoints=list(self.correlated_endpoints),
         )
 
     def to_dict(self) -> dict[str, object]:

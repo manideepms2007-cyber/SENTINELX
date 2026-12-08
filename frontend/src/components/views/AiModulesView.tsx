@@ -181,6 +181,36 @@ export function AiModulesView({ mode, assets, assessments }: AiModulesViewProps)
             </table>
           </div>
         </Panel>
+
+        <Panel
+          title="Multi-Agent AI Router & Free-Tier Matrix"
+          subtitle="Free-cost-first cascade across Google Gemini, NVIDIA NIM, Groq, OpenRouter (:free), Ollama Local, DeepSeek & Qwen"
+          actions={<StatusBadge label="FREE-FIRST COST GUARD" tone="lime" />}
+        >
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+            {[
+              { name: 'Google Gemini', tier: 'FREE_TIER ($0)', env: 'GEMINI_API_KEY', note: 'Flash / Flash-Lite / Gemma free RPM/RPD tier' },
+              { name: 'NVIDIA NIM', tier: 'FREE_TIER ($0)', env: 'NVIDIA_API_KEY', note: 'Hosts Llama 3.3, DeepSeek & Qwen prototyping (~40 RPM)' },
+              { name: 'Groq LPU', tier: 'FREE_TIER ($0)', env: 'GROQ_API_KEY', note: 'Ultra-fast Qwen & Llama inference (no card needed)' },
+              { name: 'OpenRouter (:free)', tier: 'FREE_TIER ($0)', env: 'OPENROUTER_API_KEY', note: 'Zero-cost `:free` DeepSeek/Qwen/NVIDIA gateway' },
+              { name: 'Ollama Local', tier: 'LOCAL_FREE ($0)', env: 'SENTINELX_ENABLE_OLLAMA', note: 'Unlimited offline DeepSeek-R1 & Qwen Coder execution' },
+              { name: 'DeepSeek & Qwen', tier: 'PROMO_TRIAL', env: 'DEEPSEEK_API_KEY / QWEN_API_KEY', note: 'Initial free token grants directly + $0 via NIM/Ollama' },
+              { name: 'Claude / OpenAI / Kimi / Perplexity', tier: 'BYOK_PAID', env: 'ANTHROPIC / OPENAI / KIMI / PERPLEXITY', note: 'Skipped when Free-Tier Only Guard is enabled' },
+            ].map((item) => (
+              <div key={item.name} className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-semibold text-[#F8FAFC]">{item.name}</span>
+                  <StatusBadge
+                    label={item.tier}
+                    tone={item.tier.includes('$0') ? 'green' : item.tier === 'PROMO_TRIAL' ? 'cyan' : 'amber'}
+                  />
+                </div>
+                <p className="mt-1 font-mono text-[10px] text-[#A3E635]">{item.env}</p>
+                <p className="mt-1 text-[11px] text-[#8B98A5]">{item.note}</p>
+              </div>
+            ))}
+          </div>
+        </Panel>
       </div>
     );
   }

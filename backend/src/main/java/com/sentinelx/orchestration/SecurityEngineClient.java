@@ -7,7 +7,10 @@ import com.sentinelx.common.ScopeViolationException;
 import com.sentinelx.common.UpstreamServiceException;
 import com.sentinelx.orchestration.dto.AiAssistantDtos.AiChatResponse;
 import com.sentinelx.orchestration.dto.AiAssistantDtos.AiFixCodeResponse;
+import com.sentinelx.orchestration.dto.AiAssistantDtos.AiGenerateTestsResponse;
 import com.sentinelx.orchestration.dto.AiAssistantDtos.AiOptimizeCodeResponse;
+import com.sentinelx.orchestration.dto.AiAssistantDtos.AiProvidersCatalogResponse;
+import com.sentinelx.orchestration.dto.AiAssistantDtos.AiRootCauseResponse;
 import com.sentinelx.orchestration.dto.AiAssistantDtos.AiThreatResponse;
 import java.io.IOException;
 import java.io.InputStream;
@@ -129,6 +132,26 @@ public class SecurityEngineClient {
     public AiChatResponse chatCopilot(Map<String, Object> payload) {
         return postWorker("/api/v1/ai/chat", payload, AiChatResponse.class,
                 "Invalid AI copilot chat request");
+    }
+
+    public AiProvidersCatalogResponse getAiProviders() {
+        return getWorker("/api/v1/ai/providers", AiProvidersCatalogResponse.class);
+    }
+
+    public AiRootCauseResponse analyzeRootCause(Map<String, Object> payload) {
+        return postWorker("/api/v1/ai/root-cause", payload, AiRootCauseResponse.class,
+                "Invalid AI root-cause analysis request");
+    }
+
+    public AiGenerateTestsResponse generateTests(Map<String, Object> payload) {
+        return postWorker("/api/v1/ai/generate-tests", payload, AiGenerateTestsResponse.class,
+                "Invalid AI test generation request");
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> correlateAspm(Map<String, Object> payload) {
+        return postWorker("/api/v1/aspm/correlate", payload, Map.class,
+                "Invalid ASPM correlation request");
     }
 
     public TargetDiscoveryResponse discoverTarget(
@@ -340,7 +363,12 @@ public class SecurityEngineClient {
             String evidence,
             String remediation,
             String category,
-            String fingerprint) {
+            String fingerprint,
+            @JsonProperty("reachability_status") String reachabilityStatus,
+            @JsonProperty("epss_score") Double epssScore,
+            @JsonProperty("in_cisa_kev") Boolean inCisaKev,
+            @JsonProperty("aspm_risk_score") Double aspmRiskScore,
+            @JsonProperty("aspm_priority_tier") String aspmPriorityTier) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)

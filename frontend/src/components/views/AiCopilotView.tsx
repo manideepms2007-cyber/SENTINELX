@@ -1,14 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   Bot,
   Check,
   Copy,
+  FlaskConical,
+  GitBranch,
   RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -16,9 +19,13 @@ import {
   sentinelApi,
   type AiChatResponse,
   type AiFixCodeResponse,
+  type AiGenerateTestsResponse,
   type AiOptimizeCodeResponse,
+  type AiProviderSummary,
+  type AiRootCauseResponse,
   type AiThreatAnalyzeResponse,
   type BugReportSummary,
+  type GeneratedTestSpecSummary,
   type VulnerabilitySummary,
 } from '../../api/client';
 import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
@@ -28,7 +35,7 @@ interface AiCopilotViewProps {
   projectKey: string;
   vulnerabilities: VulnerabilitySummary[];
   bugs: BugReportSummary[];
-  initialTab?: 'chat' | 'threats' | 'fix' | 'optimize';
+  initialTab?: 'chat' | 'threats' | 'fix' | 'optimize' | 'rca' | 'testgen';
   preselectedVulnerabilityId?: number | null;
   onGoToRetest: () => void;
   onStatus: (message: string) => void;
@@ -71,7 +78,9 @@ export function AiCopilotView({
     ? vulnerabilities.find((v) => v.id === preselectedVulnerabilityId)
     : vulnerabilities[0];
 
-  const [activeTab, setActiveTab] = useState<'chat' | 'threats' | 'fix' | 'optimize'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'chat' | 'threats' | 'fix' | 'optimize' | 'rca' | 'testgen'>(
+    initialTab,
+  );
   const [busy, setBusy] = useState(false);
 
   // Chatbot state
@@ -114,6 +123,38 @@ export function AiCopilotView({
   const [optFilePath, setOptFilePath] = useState('worker.py');
   const [optResult, setOptResult] = useState<AiOptimizeCodeResponse | null>(null);
   const [copiedOpt, setCopiedOpt] = useState(false);
+
+  // Root-Cause Analyzer state
+  const [rcaLogsText, setRcaLogsText] = useState('');
+  const [rcaResult, setRcaResult] = useState<AiRootCauseResponse | null>(null);
+
+  // AI Test Case Generator state
+  const [genPromptInput, setGenPromptInput] = useState('');
+  const [genResult, setGenResult] = useState<AiGenerateTestsResponse | null>(null);
+  const [savedSpecs, setSavedSpecs] = useState<GeneratedTestSpecSummary[]>([]);
+
+  // Multi-Agent Free-First Routing State
+  const [providers, setProviders] = useState<AiProviderSummary[]>([]);
+  const [preferredProvider, setPreferredProvider] = useState('auto');
+  const [freeOnly, setFreeOnly] = useState(true);
+
+  useEffect(() => {
+    if (!projectKey) return;
+    let active = true;
+    sentinelApi
+      .listAiProviders(token, projectKey)
+      .then((catalog) => {
+        if (active && Array.isArray(catalog.providers)) {
+          setProviders(catalog.providers);
+        }
+      })
+      .catch(() => {
+        // Keep deterministic offline/builtin selection cleanly if catalog is unavailable.
+      });
+    return () => {
+      active = false;
+    };
+  }, [projectKey, token]);
 
   function extractError(err: unknown, fallback: string): string {
     return err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : fallback;
@@ -190,6 +231,77 @@ export function AiCopilotView({
     }
   }
 
+  async function runRootCauseAnalysis() {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      const logLines = rcaLogsText
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const res = await sentinelApi.analyzeAiRootCause(token, projectKey, {
+        logs: logLines.length > 0 ? logLines : undefined,
+      });
+      setRcaResult(res);
+      onStatus(
+        `Evidence-grounded RCA finished (${res.primaryCategory} · faithfulness ${(res.faithfulnessScore * 100).toFixed(0)}%).`,
+      );
+    } catch (err) {
+      onError(extractError(err, 'AI root-cause analysis failed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runGenerateTests() {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      const candidatePrompts = genPromptInput
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const res = await sentinelApi.generateAiTests(token, projectKey, {
+        candidatePrompts: candidatePrompts.length > 0 ? candidatePrompts : undefined,
+        maxCases: 8,
+      });
+      setGenResult(res);
+      const allSpecs = await sentinelApi.listAiGeneratedTests(token, projectKey);
+      setSavedSpecs(allSpecs);
+      onStatus(
+        `Generated ${res.generatedCount} test spec(s) for human review (duplicates skipped: ${res.skippedDuplicateCount}, destructive blocked: ${res.skippedDestructiveCount}).`,
+      );
+    } catch (err) {
+      onError(extractError(err, 'AI test generation failed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReviewGeneratedSpec(specId: number, decision: 'APPROVED' | 'REJECTED') {
+    if (!projectKey) return;
+    setBusy(true);
+    try {
+      const updated = await sentinelApi.reviewAiGeneratedTest(token, projectKey, specId, decision);
+      setSavedSpecs((prev) => prev.map((sp) => (sp.id === updated.id ? updated : sp)));
+      if (genResult) {
+        setGenResult({
+          ...genResult,
+          testCases: genResult.testCases.map((sp) => (sp.id === updated.id ? updated : sp)),
+        });
+      }
+      onStatus(
+        decision === 'APPROVED'
+          ? `Approved spec ${updated.specKey} and promoted to QA Test Library.`
+          : `Marked spec ${updated.specKey} as REJECTED.`,
+      );
+    } catch (err) {
+      onError(extractError(err, 'Unable to update generated test review status'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function sendChatPrompt(textOverride?: string) {
     const prompt = (textOverride ?? chatInput).trim();
     if (!projectKey || !prompt) return;
@@ -212,6 +324,8 @@ export function AiCopilotView({
           : undefined,
         language: 'auto',
         history: chatMessages.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        preferredProvider,
+        freeOnly,
       });
       setChatMessages((prev) => [
         ...prev,
@@ -272,6 +386,8 @@ export function AiCopilotView({
           {[
             { id: 'chat' as const, label: 'AI Chatbot', icon: Bot },
             { id: 'threats' as const, label: 'AI Threat Intel', icon: ShieldAlert },
+            { id: 'rca' as const, label: 'Root-Cause Analyzer', icon: GitBranch },
+            { id: 'testgen' as const, label: 'AI Test Generator', icon: FlaskConical },
             { id: 'fix' as const, label: 'Fix Code at Error', icon: Wrench },
             { id: 'optimize' as const, label: 'Optimize Code', icon: Zap },
           ].map((tab) => {
@@ -321,6 +437,12 @@ export function AiCopilotView({
                       {msg.meta && (
                         <div className="flex flex-wrap gap-1">
                           <StatusBadge label={msg.meta.intent} tone="cyan" />
+                          {msg.meta.agentProvider && (
+                            <StatusBadge
+                              label={`${msg.meta.agentProvider.toUpperCase()} (${msg.meta.agentCostTier ?? 'FREE'})`}
+                              tone={msg.meta.agentCostTier === 'BYOK_PAID' ? 'amber' : 'green'}
+                            />
+                          )}
                           {msg.meta.referencedIds.map((ref) => (
                             <StatusBadge key={ref} label={ref} tone="lime" />
                           ))}
@@ -354,6 +476,8 @@ export function AiCopilotView({
 
               <div className="flex flex-wrap gap-1.5">
                 {[
+                  'Analyze root causes across failed checks and vulnerabilities',
+                  'Generate human-reviewed regression tests for this project',
                   'Analyze all security threats in this project',
                   'Fix the vulnerability at the exact error line',
                   'Optimize this code for complexity and speed',
@@ -403,6 +527,48 @@ export function AiCopilotView({
             actions={<Sparkles className="h-4 w-4 text-[#A3E635]" />}
           >
             <div className="space-y-3 text-xs">
+              <label className="block text-[#9FB0C0]">
+                AI Agent Router (Free-Cost First)
+                <select
+                  aria-label="Select AI agent provider"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                >
+                  <option value="auto">Auto Cascade (Free-First -&gt; Builtin)</option>
+                  {(providers.length > 0
+                    ? providers
+                    : [
+                        { providerId: 'gemini', displayName: 'Google Gemini (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'gemini-2.0-flash', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'nvidia', displayName: 'NVIDIA NIM (Free Prototyping)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'meta/llama-3.3-70b-instruct', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'groq', displayName: 'Groq LPU (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'llama-3.3-70b-versatile', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openrouter', displayName: 'OpenRouter (:free Gateway)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'deepseek/deepseek-chat-v3-0324:free', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'ollama', displayName: 'Ollama Local ($0 Offline)', costTier: 'LOCAL_FREE', freeTier: true, configured: false, model: 'qwen2.5-coder:7b', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'deepseek', displayName: 'DeepSeek Direct', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'deepseek-chat', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'qwen', displayName: 'Alibaba Qwen (DashScope)', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'qwen-plus', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'kimi', displayName: 'Moonshot Kimi (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'kimi-k2-0711-preview', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'perplexity', displayName: 'Perplexity Sonar (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'sonar', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'claude', displayName: 'Anthropic Claude (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'claude-3-5-sonnet-latest', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openai', displayName: 'OpenAI / Custom Gateway', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'gpt-4o-mini', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                      ]
+                  ).map((prov) => (
+                    <option key={prov.providerId} value={prov.providerId}>
+                      {prov.displayName} [{prov.costTier}
+                      {prov.configured ? ' · READY' : ''}]
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2 text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={freeOnly}
+                  onChange={(e) => setFreeOnly(e.target.checked)}
+                />
+                <span>Enforce Free-Tier Only Guard ($0 Cost)</span>
+              </label>
+
               <label className="block text-[#9FB0C0]">
                 Focus Persisted Finding (Optional)
                 <select
@@ -466,6 +632,48 @@ export function AiCopilotView({
             }
           >
             <div className="space-y-3 text-xs">
+              <label className="block text-[#9FB0C0]">
+                AI Agent Router (Free-Cost First)
+                <select
+                  aria-label="Select AI agent provider"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                >
+                  <option value="auto">Auto Cascade (Free-First -&gt; Builtin)</option>
+                  {(providers.length > 0
+                    ? providers
+                    : [
+                        { providerId: 'gemini', displayName: 'Google Gemini (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'gemini-2.0-flash', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'nvidia', displayName: 'NVIDIA NIM (Free Prototyping)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'meta/llama-3.3-70b-instruct', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'groq', displayName: 'Groq LPU (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'llama-3.3-70b-versatile', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openrouter', displayName: 'OpenRouter (:free Gateway)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'deepseek/deepseek-chat-v3-0324:free', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'ollama', displayName: 'Ollama Local ($0 Offline)', costTier: 'LOCAL_FREE', freeTier: true, configured: false, model: 'qwen2.5-coder:7b', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'deepseek', displayName: 'DeepSeek Direct', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'deepseek-chat', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'qwen', displayName: 'Alibaba Qwen (DashScope)', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'qwen-plus', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'kimi', displayName: 'Moonshot Kimi (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'kimi-k2-0711-preview', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'perplexity', displayName: 'Perplexity Sonar (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'sonar', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'claude', displayName: 'Anthropic Claude (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'claude-3-5-sonnet-latest', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openai', displayName: 'OpenAI / Custom Gateway', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'gpt-4o-mini', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                      ]
+                  ).map((prov) => (
+                    <option key={prov.providerId} value={prov.providerId}>
+                      {prov.displayName} [{prov.costTier}
+                      {prov.configured ? ' · READY' : ''}]
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2 text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={freeOnly}
+                  onChange={(e) => setFreeOnly(e.target.checked)}
+                />
+                <span>Enforce Free-Tier Only Guard ($0 Cost)</span>
+              </label>
+
               <label className="block text-[#9FB0C0]">
                 Optional Code Snippet to Evaluate Alongside Project Telemetry
                 <textarea
@@ -549,7 +757,14 @@ export function AiCopilotView({
                           <span className="font-semibold text-[#F8FAFC]">
                             {item.threatId} · {item.title}
                           </span>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.inCisaKev && <StatusBadge label="CISA KEV" tone="red" />}
+                            {item.aspmPriorityTier && (
+                              <StatusBadge label={item.aspmPriorityTier} tone="amber" />
+                            )}
+                            {item.evidenceLevel && (
+                              <StatusBadge label={item.evidenceLevel} tone="cyan" />
+                            )}
                             <StatusBadge
                               label={`${item.severity} (${item.cvssScore})`}
                               tone={item.severity === 'CRITICAL' || item.severity === 'HIGH' ? 'red' : 'amber'}
@@ -869,6 +1084,313 @@ export function AiCopilotView({
                 {optResult.unifiedDiff && (
                   <CodeViewer title="optimization.diff" code={optResult.unifiedDiff} />
                 )}
+              </div>
+            )}
+          </Panel>
+        </div>
+      )}
+
+      {activeTab === 'rca' && (
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Panel
+            title="Multi-Signal Evidence-Grounded Root-Cause Analyzer"
+            subtitle="Correlates failed QA executions, self-healing events, bugs, server logs & ASPM findings"
+            className="lg:col-span-5"
+            actions={<GitBranch className="h-4 w-4 text-[#A3E635]" />}
+          >
+            <div className="space-y-3 text-xs">
+              <label className="block text-[#9FB0C0]">
+                AI Agent Router (Free-Cost First)
+                <select
+                  aria-label="Select AI agent provider"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                >
+                  <option value="auto">Auto Cascade (Free-First -&gt; Builtin)</option>
+                  {(providers.length > 0
+                    ? providers
+                    : [
+                        { providerId: 'gemini', displayName: 'Google Gemini (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'gemini-2.0-flash', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'nvidia', displayName: 'NVIDIA NIM (Free Prototyping)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'meta/llama-3.3-70b-instruct', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'groq', displayName: 'Groq LPU (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'llama-3.3-70b-versatile', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openrouter', displayName: 'OpenRouter (:free Gateway)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'deepseek/deepseek-chat-v3-0324:free', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'ollama', displayName: 'Ollama Local ($0 Offline)', costTier: 'LOCAL_FREE', freeTier: true, configured: false, model: 'qwen2.5-coder:7b', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'deepseek', displayName: 'DeepSeek Direct', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'deepseek-chat', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'qwen', displayName: 'Alibaba Qwen (DashScope)', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'qwen-plus', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'kimi', displayName: 'Moonshot Kimi (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'kimi-k2-0711-preview', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'perplexity', displayName: 'Perplexity Sonar (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'sonar', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'claude', displayName: 'Anthropic Claude (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'claude-3-5-sonnet-latest', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openai', displayName: 'OpenAI / Custom Gateway', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'gpt-4o-mini', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                      ]
+                  ).map((prov) => (
+                    <option key={prov.providerId} value={prov.providerId}>
+                      {prov.displayName} [{prov.costTier}
+                      {prov.configured ? ' · READY' : ''}]
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2 text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={freeOnly}
+                  onChange={(e) => setFreeOnly(e.target.checked)}
+                />
+                <span>Enforce Free-Tier Only Guard ($0 Cost)</span>
+              </label>
+
+              <label className="block text-[#9FB0C0]">
+                Optional Server / Stack / Browser Error Logs (One Line Per Entry)
+                <textarea
+                  aria-label="Diagnostic log lines for AI root-cause analysis"
+                  rows={8}
+                  value={rcaLogsText}
+                  onChange={(e) => setRcaLogsText(e.target.value)}
+                  placeholder="ERROR HTTP 500 java.lang.NullPointerException in OrderController&#10;WARN 401 unauthorized request on /api/admin/users"
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] p-2.5 font-mono text-[11px] text-[#E6EDF3]"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runRootCauseAnalysis()}
+                className="inline-flex items-center gap-1.5 rounded bg-[#A3E635] px-3.5 py-2 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {busy ? 'Correlating Telemetry...' : 'Run Evidence-Grounded RCA'}
+              </button>
+            </div>
+          </Panel>
+
+          <Panel
+            title="Root-Cause Hypothesis Tree & Cited Evidence"
+            subtitle={rcaResult ? rcaResult.safetyNotice : 'Run RCA to separate APP_BUG, AUTH_MISCONFIG & LOCATOR_DRIFT'}
+            className="lg:col-span-7"
+          >
+            {!rcaResult ? (
+              <EmptyState
+                title="No root-cause report executed yet"
+                description="Click Run Evidence-Grounded RCA to correlate QA checks, traces, logs, and security alerts."
+              />
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="grid gap-2 sm:grid-cols-4">
+                  <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5">
+                    <p className="text-[10px] uppercase text-[#6E7B88]">Primary Cause</p>
+                    <p className="mt-1 font-mono font-semibold text-[#A3E635]">
+                      {rcaResult.primaryCategory}
+                    </p>
+                  </div>
+                  <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5">
+                    <p className="text-[10px] uppercase text-[#6E7B88]">Faithfulness</p>
+                    <p className="mt-1 font-mono font-semibold text-emerald-300">
+                      {(rcaResult.faithfulnessScore * 100).toFixed(0)}%
+                    </p>
+                  </div>
+                  <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5">
+                    <p className="text-[10px] uppercase text-[#6E7B88]">Observed / Confirmed</p>
+                    <p className="mt-1 font-mono font-semibold text-[#F8FAFC]">
+                      {rcaResult.observedFactsCount}
+                    </p>
+                  </div>
+                  <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5">
+                    <p className="text-[10px] uppercase text-[#6E7B88]">Inferred / Hypothesis</p>
+                    <p className="mt-1 font-mono font-semibold text-amber-300">
+                      {rcaResult.inferredCount + rcaResult.hypothesesCount}
+                    </p>
+                  </div>
+                </div>
+                <p className="rounded border border-[#1F2833] bg-[#10151B] p-3 text-[#CBD5E1]">
+                  {rcaResult.executiveSummary}
+                </p>
+                {rcaResult.hypotheses.map((hyp) => (
+                  <div key={hyp.hypothesisId} className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold text-[#F8FAFC]">
+                        {hyp.hypothesisId} · {hyp.title}
+                      </span>
+                      <div className="flex gap-1">
+                        <StatusBadge
+                          label={hyp.evidenceLevel}
+                          tone={
+                            hyp.evidenceLevel === 'CONFIRMED' || hyp.evidenceLevel === 'OBSERVED'
+                              ? 'green'
+                              : hyp.evidenceLevel === 'INFERRED'
+                                ? 'cyan'
+                                : 'amber'
+                          }
+                        />
+                        <StatusBadge label={hyp.category} tone="violet" />
+                      </div>
+                    </div>
+                    <p className="mt-1 text-[#CBD5E1]">{hyp.rootCauseSummary}</p>
+                    {hyp.evidenceRefs.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {hyp.evidenceRefs.map((ref, rIdx) => (
+                          <span
+                            key={`${ref.refId}-${rIdx}`}
+                            className="rounded border border-[#2B3746] bg-[#151B22] px-2 py-0.5 font-mono text-[10px] text-cyan-300"
+                          >
+                            {ref.sourceType}:{ref.refId}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-2 text-emerald-300">Action: {hyp.recommendedAction}</p>
+                    <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                      Verify: {hyp.verificationStep}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+        </div>
+      )}
+
+      {activeTab === 'testgen' && (
+        <div className="grid gap-4 lg:grid-cols-12">
+          <Panel
+            title="AI QA Test Case Generator"
+            subtitle="Synthesizes deduplicated, non-destructive Functional, UI, API & Regression specs for human review"
+            className="lg:col-span-5"
+            actions={<FlaskConical className="h-4 w-4 text-[#A3E635]" />}
+          >
+            <div className="space-y-3 text-xs">
+              <label className="block text-[#9FB0C0]">
+                AI Agent Router (Free-Cost First)
+                <select
+                  aria-label="Select AI agent provider"
+                  value={preferredProvider}
+                  onChange={(e) => setPreferredProvider(e.target.value)}
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 text-xs text-[#E6EDF3]"
+                >
+                  <option value="auto">Auto Cascade (Free-First -&gt; Builtin)</option>
+                  {(providers.length > 0
+                    ? providers
+                    : [
+                        { providerId: 'gemini', displayName: 'Google Gemini (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'gemini-2.0-flash', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'nvidia', displayName: 'NVIDIA NIM (Free Prototyping)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'meta/llama-3.3-70b-instruct', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'groq', displayName: 'Groq LPU (Free Tier)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'llama-3.3-70b-versatile', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openrouter', displayName: 'OpenRouter (:free Gateway)', costTier: 'FREE_TIER', freeTier: true, configured: false, model: 'deepseek/deepseek-chat-v3-0324:free', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'ollama', displayName: 'Ollama Local ($0 Offline)', costTier: 'LOCAL_FREE', freeTier: true, configured: false, model: 'qwen2.5-coder:7b', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'deepseek', displayName: 'DeepSeek Direct', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'deepseek-chat', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'qwen', displayName: 'Alibaba Qwen (DashScope)', costTier: 'PROMO_TRIAL', freeTier: true, configured: false, model: 'qwen-plus', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'kimi', displayName: 'Moonshot Kimi (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'kimi-k2-0711-preview', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'perplexity', displayName: 'Perplexity Sonar (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'sonar', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'claude', displayName: 'Anthropic Claude (BYOK)', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'claude-3-5-sonnet-latest', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                        { providerId: 'openai', displayName: 'OpenAI / Custom Gateway', costTier: 'BYOK_PAID', freeTier: false, configured: false, model: 'gpt-4o-mini', envVars: [], freeQuotaNote: '', signupUrl: '' },
+                      ]
+                  ).map((prov) => (
+                    <option key={prov.providerId} value={prov.providerId}>
+                      {prov.displayName} [{prov.costTier}
+                      {prov.configured ? ' · READY' : ''}]
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="flex items-center gap-2 text-[#CBD5E1]">
+                <input
+                  type="checkbox"
+                  checked={freeOnly}
+                  onChange={(e) => setFreeOnly(e.target.checked)}
+                />
+                <span>Enforce Free-Tier Only Guard ($0 Cost)</span>
+              </label>
+
+              <label className="block text-[#9FB0C0]">
+                Optional Test Ideas / Focus Paths (One Per Line)
+                <textarea
+                  aria-label="Candidate test generation prompts"
+                  rows={7}
+                  value={genPromptInput}
+                  onChange={(e) => setGenPromptInput(e.target.value)}
+                  placeholder="Verify checkout form validates empty coupon gracefully&#10;Verify /api/admin/users rejects unsigned tokens"
+                  className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] p-2.5 font-mono text-[11px] text-[#E6EDF3]"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void runGenerateTests()}
+                className="inline-flex items-center gap-1.5 rounded bg-[#A3E635] px-3.5 py-2 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264] disabled:opacity-50"
+              >
+                <FlaskConical className="h-3.5 w-3.5" />
+                {busy ? 'Generating Specs...' : 'Generate Reviewable Test Specs'}
+              </button>
+              {genResult && (
+                <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5 font-mono text-[11px] text-[#9FB0C0]">
+                  Generated: <span className="text-[#A3E635]">{genResult.generatedCount}</span> ·
+                  Duplicates Skipped: {genResult.skippedDuplicateCount} · Destructive Blocked:{' '}
+                  <span className="text-amber-300">{genResult.skippedDestructiveCount}</span>
+                </div>
+              )}
+            </div>
+          </Panel>
+
+          <Panel
+            title="Human-Reviewed Test Queue & Promotion"
+            subtitle={genResult ? genResult.safetyNotice : 'Approve generated tests to add them to your QA Test Library'}
+            className="lg:col-span-7"
+          >
+            {(savedSpecs.length > 0 ? savedSpecs : (genResult?.testCases ?? [])).length === 0 ? (
+              <EmptyState
+                title="No AI-generated test specifications yet"
+                description="Click Generate Reviewable Test Specs to synthesize regression, API, and UI checks from project findings."
+              />
+            ) : (
+              <div className="space-y-3 text-xs">
+                {(savedSpecs.length > 0 ? savedSpecs : (genResult?.testCases ?? [])).map((spec) => (
+                  <div
+                    key={`${spec.specKey}-${spec.dedupFingerprint}`}
+                    className="rounded border border-[#1F2833] bg-[#0A0D10] p-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-[#A3E635]">
+                        {spec.specKey} · {spec.title}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <StatusBadge label={spec.suiteType} tone="violet" />
+                        <StatusBadge label={spec.framework} tone="cyan" />
+                        <StatusBadge
+                          label={spec.reviewStatus}
+                          tone={
+                            spec.reviewStatus === 'APPROVED'
+                              ? 'green'
+                              : spec.reviewStatus === 'REJECTED'
+                                ? 'red'
+                                : 'amber'
+                          }
+                        />
+                      </div>
+                    </div>
+                    <p className="mt-1 text-[#CBD5E1]">{spec.rationale}</p>
+                    <CodeViewer title={`${spec.specKey.toLowerCase()}.spec`} code={spec.codePreview} />
+                    {spec.id != null && spec.reviewStatus === 'PENDING_REVIEW' && (
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewGeneratedSpec(spec.id as number, 'APPROVED')}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300"
+                        >
+                          <Check className="h-3 w-3" /> Approve &amp; Promote to Suite
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleReviewGeneratedSpec(spec.id as number, 'REJECTED')}
+                          className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] text-rose-300"
+                        >
+                          <X className="h-3 w-3" /> Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </Panel>

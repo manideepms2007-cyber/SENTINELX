@@ -44,6 +44,12 @@ export function AssessmentsView({
       : ['FUNCTIONAL_QA', 'API_TESTING', 'SECURITY_TESTING'],
   );
   const [intensity, setIntensity] = useState<'BASIC' | 'STANDARD' | 'COMPREHENSIVE'>('STANDARD');
+  const [uiEngine, setUiEngine] = useState<'PLAYWRIGHT' | 'SELENIUM' | 'BOTH'>('PLAYWRIGHT');
+  const [executionTarget, setExecutionTarget] = useState<
+    'CONTROL_PLANE_SANDBOX' | 'EPHEMERAL_CONTAINER' | 'SELF_HOSTED_AGENT'
+  >('CONTROL_PLANE_SANDBOX');
+  const [openApiSpecUrl, setOpenApiSpecUrl] = useState('');
+  const [runApiMutations, setRunApiMutations] = useState(true);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
 
@@ -104,12 +110,34 @@ export function AssessmentsView({
       return;
     }
 
+    if (executionTarget !== 'CONTROL_PLANE_SANDBOX') {
+      const queued = await sentinelApi.submitExecutionJob(token, assessmentKey, {
+        jobType: `QA_${uiEngine}`,
+        executionTarget,
+        uiEngine,
+        p95BudgetMs: budgetForIntensity(intensity),
+        captureScreenshot: true,
+        enableBrowserCapture: true,
+        captureTrace: true,
+        executeMultiStepJourney: true,
+        openApiSpecUrl: openApiSpecUrl.trim() || undefined,
+        runApiMutations,
+      });
+      onStatus(
+        `${prefixLabel} queued ${queued.jobKey} (${queued.executionTarget}) for ${assessmentKey}`,
+      );
+      return;
+    }
+
     const qa = await sentinelApi.executeQa(token, assessmentKey, {
       p95BudgetMs: budgetForIntensity(intensity),
       captureScreenshot: true,
       enableBrowserCapture: true,
       captureTrace: true,
       executeMultiStepJourney: true,
+      uiEngine,
+      openApiSpecUrl: openApiSpecUrl.trim() || undefined,
+      runApiMutations,
     });
     const notes: string[] = [];
     const wantsDast = categories.some(
@@ -142,6 +170,9 @@ export function AssessmentsView({
         enableBrowserCapture: true,
         captureTrace: true,
         executeMultiStepJourney: true,
+        uiEngine,
+        openApiSpecUrl: openApiSpecUrl.trim() || undefined,
+        runApiMutations,
       });
       await onRefresh();
       onStatus(
@@ -354,15 +385,73 @@ export function AssessmentsView({
               </div>
             )}
 
-            <div className="rounded border border-[#1F2833] bg-[#10151B] p-3">
-              <label className="flex items-center gap-2 text-xs font-medium text-[#E6EDF3]">
-                <input
-                  type="checkbox"
-                  checked={fullAssessment}
-                  onChange={(e) => setFullAssessment(e.target.checked)}
-                />
-                Full Application Assessment (All 10 QA + Cybersecurity Testing Categories)
-              </label>
+            <div className="rounded border border-[#1F2833] bg-[#10151B] p-3 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="text-xs text-[#9FB0C0]">
+                  QA Browser Engine
+                  <select
+                    aria-label="QA Browser Engine"
+                    value={uiEngine}
+                    onChange={(e) => setUiEngine(e.target.value as 'PLAYWRIGHT' | 'SELENIUM' | 'BOTH')}
+                    className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                  >
+                    <option value="PLAYWRIGHT">Playwright (Trace + HAR)</option>
+                    <option value="SELENIUM">Selenium WebDriver</option>
+                    <option value="BOTH">Both (Playwright + Selenium)</option>
+                  </select>
+                </label>
+
+                <label className="text-xs text-[#9FB0C0]">
+                  Sandbox Target
+                  <select
+                    aria-label="Execution Sandbox Target"
+                    value={executionTarget}
+                    onChange={(e) =>
+                      setExecutionTarget(
+                        e.target.value as
+                          | 'CONTROL_PLANE_SANDBOX'
+                          | 'EPHEMERAL_CONTAINER'
+                          | 'SELF_HOSTED_AGENT',
+                      )
+                    }
+                    className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                  >
+                    <option value="CONTROL_PLANE_SANDBOX">Inline Scoped Sandbox</option>
+                    <option value="EPHEMERAL_CONTAINER">Async Container Job Queue</option>
+                    <option value="SELF_HOSTED_AGENT">Self-Hosted Runner Agent Queue</option>
+                  </select>
+                </label>
+
+                <label className="text-xs text-[#9FB0C0]">
+                  OpenAPI Spec URL / Path (optional)
+                  <input
+                    value={openApiSpecUrl}
+                    onChange={(e) => setOpenApiSpecUrl(e.target.value)}
+                    placeholder="/openapi.json or /v3/api-docs"
+                    aria-label="OpenAPI Specification Path"
+                    className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-xs font-medium text-[#E6EDF3]">
+                  <input
+                    type="checkbox"
+                    checked={fullAssessment}
+                    onChange={(e) => setFullAssessment(e.target.checked)}
+                  />
+                  Full Application Assessment (All 10 QA + Cybersecurity Testing Categories)
+                </label>
+                <label className="flex items-center gap-2 text-xs text-[#CBD5E1]">
+                  <input
+                    type="checkbox"
+                    checked={runApiMutations}
+                    onChange={(e) => setRunApiMutations(e.target.checked)}
+                  />
+                  Enable OpenAPI Schema &amp; Safe API Mutation Testing
+                </label>
+              </div>
 
               {!fullAssessment && (
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-5">

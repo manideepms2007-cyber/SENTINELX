@@ -27,6 +27,10 @@ export interface ThreatBriefItem {
   recommendedFix: string;
   verificationStep: string;
   confidence: number;
+  evidenceLevel?: string | null;
+  inCisaKev?: boolean | null;
+  reachabilityStatus?: string | null;
+  aspmPriorityTier?: string | null;
 }
 
 export interface AiThreatAnalyzeResponse {
@@ -92,6 +96,88 @@ export interface AiOptimizeCodeResponse {
   safetyNotice: string;
 }
 
+export interface EvidenceReferenceBrief {
+  sourceType: string;
+  refId: string;
+  snippet: string;
+  filePath?: string | null;
+  endpointUrl?: string | null;
+}
+
+export interface RootCauseHypothesisBrief {
+  hypothesisId: string;
+  category: string;
+  title: string;
+  evidenceLevel: string;
+  confidence: number;
+  rootCauseSummary: string;
+  causalChain: string[];
+  evidenceRefs: EvidenceReferenceBrief[];
+  recommendedAction: string;
+  verificationStep: string;
+}
+
+export interface AiRootCauseResponse {
+  reportId?: number | null;
+  projectKey: string;
+  engine: string;
+  primaryCategory: string;
+  faithfulnessScore: number;
+  observedFactsCount: number;
+  inferredCount: number;
+  hypothesesCount: number;
+  correlatedSignals: string[];
+  hypotheses: RootCauseHypothesisBrief[];
+  executiveSummary: string;
+  safetyNotice: string;
+}
+
+export interface GeneratedTestSpecSummary {
+  id?: number | null;
+  specKey: string;
+  suiteType: string;
+  title: string;
+  targetUrl?: string | null;
+  priority: string;
+  framework: string;
+  rationale: string;
+  evidenceLevel: string;
+  citedRefs: string[];
+  stepsOrAssertions: string[];
+  codePreview: string;
+  dedupFingerprint: string;
+  requiresHumanReview?: boolean;
+  reviewStatus: string;
+}
+
+export interface AiGenerateTestsResponse {
+  projectKey: string;
+  engine: string;
+  generatedCount: number;
+  skippedDuplicateCount: number;
+  skippedDestructiveCount: number;
+  testCases: GeneratedTestSpecSummary[];
+  guardrailsApplied: string[];
+  safetyNotice: string;
+}
+
+export interface AiProviderSummary {
+  providerId: string;
+  displayName: string;
+  costTier: string;
+  freeTier: boolean;
+  configured: boolean;
+  model: string;
+  envVars: string[];
+  freeQuotaNote: string;
+  signupUrl: string;
+}
+
+export interface AiProvidersCatalogResponse {
+  freeOnlyDefault: boolean;
+  providers: AiProviderSummary[];
+}
+
 export interface AiChatResponse {
   projectKey: string;
   intent: string;
@@ -101,6 +187,12 @@ export interface AiChatResponse {
   codeFix: AiFixCodeResponse | null;
   optimization: AiOptimizeCodeResponse | null;
   threatOverview: AiThreatAnalyzeResponse | null;
+  rootCauseReport?: AiRootCauseResponse | null;
+  generatedTests?: AiGenerateTestsResponse | null;
+  agentProvider?: string | null;
+  agentModel?: string | null;
+  agentCostTier?: string | null;
+  attemptedProviders?: string[];
   suggestedPrompts: string[];
   safetyNotice: string;
 }
@@ -351,6 +443,11 @@ export interface VulnerabilitySummary {
   humanVerified: boolean;
   detectedAt: string;
   updatedAt: string;
+  reachabilityStatus?: string | null;
+  epssScore?: number | null;
+  inCisaKev?: boolean;
+  aspmRiskScore?: number | null;
+  aspmPriorityTier?: string | null;
 }
 
 export interface SecurityScanResultResponse {
@@ -390,6 +487,10 @@ export interface TestExecutionSummary {
   executedAt: string;
   tracePath?: string | null;
   traceUrl?: string | null;
+  failureCategory?: string | null;
+  healedLocatorCount?: number;
+  healingSummary?: string | null;
+  domDigest?: string | null;
 }
 
 export interface TargetDiscoverySummary {
@@ -413,6 +514,8 @@ export interface TargetDiscoverySummary {
 export interface SandboxPolicySummary {
   default_whitebox: Record<string, unknown>;
   default_blackbox: Record<string, unknown>;
+  default_qa?: Record<string, unknown>;
+  docker_daemon_available?: boolean;
   dockerfiles: string[];
   enforcement: string[];
 }
@@ -428,11 +531,56 @@ export interface RunnerAgentSummary {
   lastHeartbeatAt: string | null;
   revokedAt: string | null;
   createdAt: string;
+  allowedScopes?: string[];
+  maxConcurrentJobs?: number;
+  currentActiveJobs?: number;
+  tokenExpiresAt?: string | null;
 }
 
 export interface RunnerAgentCreatedResponse {
   agent: RunnerAgentSummary;
   plaintextToken: string;
+}
+
+export interface JourneyStepPayload {
+  action: string;
+  selector?: string;
+  value?: string;
+  expectedText?: string;
+}
+
+export interface QaEvidenceArtifactSummary {
+  id: number;
+  artifactType: string;
+  fileName: string;
+  contentType: string;
+  byteSize: number;
+  sha256Digest: string | null;
+  storageBackend: string;
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface ExecutionJobSummary {
+  id: number;
+  jobKey: string;
+  projectKey: string;
+  assessmentKey: string;
+  jobType: string;
+  executionTarget: string;
+  assignedAgentKey: string | null;
+  status: string;
+  priority: string;
+  attemptCount: number;
+  maxRetries: number;
+  timeoutSeconds: number;
+  failureReason: string | null;
+  sandboxPolicy: Record<string, unknown>;
+  resultSummary: Record<string, unknown>;
+  queuedAt: string;
+  leasedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
 }
 
 export interface BugReportSummary {
@@ -460,6 +608,8 @@ export interface QaAssessmentResultResponse {
   accessibilityScore: number;
   executions: TestExecutionSummary[];
   bugs: BugReportSummary[];
+  artifacts?: QaEvidenceArtifactSummary[];
+  jobKey?: string | null;
 }
 
 export const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8080';
@@ -706,6 +856,10 @@ export const sentinelApi = {
       enableBrowserCapture?: boolean;
       captureTrace?: boolean;
       executeMultiStepJourney?: boolean;
+      uiEngine?: 'PLAYWRIGHT' | 'SELENIUM' | 'BOTH';
+      openApiSpecUrl?: string;
+      runApiMutations?: boolean;
+      journeySteps?: JourneyStepPayload[];
     } = {},
   ) =>
     requestJson<QaAssessmentResultResponse>(
@@ -718,6 +872,50 @@ export const sentinelApi = {
     requestJson<QaAssessmentResultResponse>(
       `/api/v1/assessments/${assessmentKey}/qa-results`,
       {},
+      token,
+    ),
+
+  listAssessmentArtifacts: (token: string, assessmentKey: string) =>
+    requestJson<QaEvidenceArtifactSummary[]>(
+      `/api/v1/assessments/${assessmentKey}/artifacts`,
+      {},
+      token,
+    ),
+
+  submitExecutionJob: (
+    token: string,
+    assessmentKey: string,
+    payload: {
+      jobType?: string;
+      executionTarget?: 'CONTROL_PLANE_SANDBOX' | 'EPHEMERAL_CONTAINER' | 'SELF_HOSTED_AGENT';
+      agentKey?: string;
+      priority?: string;
+      timeoutSeconds?: number;
+      maxRetries?: number;
+      uiEngine?: 'PLAYWRIGHT' | 'SELENIUM' | 'BOTH';
+      captureScreenshot?: boolean;
+      enableBrowserCapture?: boolean;
+      captureTrace?: boolean;
+      executeMultiStepJourney?: boolean;
+      p95BudgetMs?: number;
+      openApiSpecUrl?: string;
+      runApiMutations?: boolean;
+      journeySteps?: JourneyStepPayload[];
+    } = {},
+  ) =>
+    requestJson<ExecutionJobSummary>(
+      `/api/v1/assessments/${assessmentKey}/jobs`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listProjectJobs: (token: string, projectKey: string) =>
+    requestJson<ExecutionJobSummary[]>(`/api/v1/projects/${projectKey}/jobs`, {}, token),
+
+  cancelExecutionJob: (token: string, jobKey: string) =>
+    requestJson<ExecutionJobSummary>(
+      `/api/v1/jobs/${jobKey}/cancel`,
+      { method: 'POST' },
       token,
     ),
 
@@ -837,11 +1035,68 @@ export const sentinelApi = {
       language?: string;
       lineNumber?: number;
       history?: Array<{ role: string; content: string }>;
+      preferredProvider?: string;
+      freeOnly?: boolean;
     },
   ) =>
     requestJson<AiChatResponse>(
       `/api/v1/projects/${projectKey}/ai/chat`,
       { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listAiProviders: (token: string, projectKey: string) =>
+    requestJson<AiProvidersCatalogResponse>(
+      `/api/v1/projects/${projectKey}/ai/providers`,
+      {},
+      token,
+    ),
+
+  analyzeAiRootCause: (
+    token: string,
+    projectKey: string,
+    payload: { targetUrl?: string; logs?: string[] } = {},
+  ) =>
+    requestJson<AiRootCauseResponse>(
+      `/api/v1/projects/${projectKey}/ai/root-cause`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listAiRootCauseHistory: (token: string, projectKey: string) =>
+    requestJson<AiRootCauseResponse[]>(
+      `/api/v1/projects/${projectKey}/ai/root-cause/history`,
+      {},
+      token,
+    ),
+
+  generateAiTests: (
+    token: string,
+    projectKey: string,
+    payload: { targetUrl?: string; maxCases?: number; candidatePrompts?: string[] } = {},
+  ) =>
+    requestJson<AiGenerateTestsResponse>(
+      `/api/v1/projects/${projectKey}/ai/generate-tests`,
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listAiGeneratedTests: (token: string, projectKey: string) =>
+    requestJson<GeneratedTestSpecSummary[]>(
+      `/api/v1/projects/${projectKey}/ai/generated-tests`,
+      {},
+      token,
+    ),
+
+  reviewAiGeneratedTest: (
+    token: string,
+    projectKey: string,
+    specId: number,
+    decision: 'APPROVED' | 'REJECTED',
+  ) =>
+    requestJson<GeneratedTestSpecSummary>(
+      `/api/v1/projects/${projectKey}/ai/generated-tests/${specId}/review`,
+      { method: 'PATCH', body: JSON.stringify({ decision }) },
       token,
     ),
 
@@ -938,11 +1193,21 @@ export const sentinelApi = {
       agentKey?: string;
       hostname?: string;
       capabilities?: string[];
+      allowedScopes?: string[];
+      maxConcurrentJobs?: number;
+      tokenTtlDays?: number;
     },
   ) =>
     requestJson<RunnerAgentCreatedResponse>(
       `/api/v1/orgs/${orgSlug}/agents/register`,
       { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  rotateRunnerAgentToken: (token: string, orgSlug: string, agentKey: string) =>
+    requestJson<RunnerAgentCreatedResponse>(
+      `/api/v1/orgs/${orgSlug}/agents/${agentKey}/rotate-token`,
+      { method: 'POST' },
       token,
     ),
 

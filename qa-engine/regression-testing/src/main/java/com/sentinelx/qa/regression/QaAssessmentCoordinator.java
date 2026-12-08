@@ -1,12 +1,18 @@
 package com.sentinelx.qa.regression;
 
+import com.sentinelx.qa.api.ApiContractMutationReport;
+import com.sentinelx.qa.api.ApiNegativeProbeReport;
 import com.sentinelx.qa.api.ApiProbeResult;
 import com.sentinelx.qa.api.PerformanceMetrics;
 import com.sentinelx.qa.api.PerformanceProbeRunner;
 import com.sentinelx.qa.api.RestAssuredApiRunner;
 import com.sentinelx.qa.ui.AccessibilityAuditResult;
+import com.sentinelx.qa.ui.HealedLocatorEvent;
 import com.sentinelx.qa.ui.PlaywrightUiRunner;
+import com.sentinelx.qa.ui.SeleniumWebDriverRunner;
 import com.sentinelx.qa.ui.UiDriverConfig;
+import com.sentinelx.qa.ui.UiFailureCategory;
+import com.sentinelx.qa.ui.UiJourneyStep;
 import com.sentinelx.qa.ui.UiProbeResult;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -16,6 +22,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
+import org.openqa.selenium.WebDriver;
 
 /**
  * Coordinates automated UI, API, Performance, Accessibility, Compatibility, and Regression probes.
@@ -23,9 +31,15 @@ import java.util.Set;
 public final class QaAssessmentCoordinator {
 
     private final RegressionSuiteContext context;
+    private final Supplier<WebDriver> seleniumDriverSupplier;
 
     public QaAssessmentCoordinator(RegressionSuiteContext context) {
+        this(context, null);
+    }
+
+    public QaAssessmentCoordinator(RegressionSuiteContext context, Supplier<WebDriver> seleniumDriverSupplier) {
         this.context = Objects.requireNonNull(context, "context must not be null");
+        this.seleniumDriverSupplier = seleniumDriverSupplier;
     }
 
     /**
@@ -66,6 +80,8 @@ public final class QaAssessmentCoordinator {
         Set<String> categories = normalizeCategories(spec.categories());
         List<QaExecutedCheck> checks = new ArrayList<>();
         List<QaDefectFinding> defects = new ArrayList<>();
+        List<QaCollectedArtifact> artifacts = new ArrayList<>();
+        String openApiMutationReportJson = null;
 
         long startMs = System.currentTimeMillis();
         long p95Ms = 0L;
@@ -74,6 +90,9 @@ public final class QaAssessmentCoordinator {
         UiDriverConfig effectiveUiConfig = context.uiConfig().withTraceAndJourney(
                 spec.captureTrace() || context.uiConfig().captureTrace(),
                 spec.executeMultiStepJourney() || context.uiConfig().executeMultiStepJourney());
+        String normalizedUiEngine = spec.uiEngine() == null ? "PLAYWRIGHT"
+                : spec.uiEngine().trim().toUpperCase(Locale.ROOT);
+        List<UiJourneyStep> steps = spec.customJourneySteps() == null ? List.of() : spec.customJourneySteps();
 
         UiProbeResult uiProbe = null;
         if (needsUiOrDom(categories)) {
@@ -86,13 +105,26 @@ public final class QaAssessmentCoordinator {
             PlaywrightUiRunner uiRunner = new PlaywrightUiRunner(
                     effectiveUiConfig,
                     context.scopeGuard()::assertAuthorized);
-            uiProbe = uiRunner.inspectJourney(targetUrl, shotPath, tracePath, List.of());
+            uiProbe = uiRunner.inspectJourney(targetUrl, shotPath, tracePath, steps);
             accessibilityScore = uiProbe.accessibilityAudit().score();
+            collectUiArtifacts(uiProbe, artifacts);
         }
 
         if (categories.contains("FUNCTIONAL_QA") || categories.contains("UI_TESTING")) {
             if (uiProbe != null) {
                 String status = uiProbe.passed() ? "PASSED" : "FAILED";
+                List<HealedLocatorEvent> healed = uiProbe.healedLocators() == null
+                        ? List.of()
+                        : uiProbe.healedLocators();
+                String healingSummary = summarizeHealing(healed);
+                String failureCategory = uiProbe.failureCategory() != null
+                        ? uiProbe.failureCategory()
+                        : UiFailureCategory.classify(
+                                uiProbe.passed(),
+                                uiProbe.httpStatus(),
+                                uiProbe.consoleErrors(),
+                                uiProbe.failureReason(),
+                                healed);
                 checks.add(new QaExecutedCheck(
                         "QA-UI-01",
                         "Browser DOM render and functional reachability check",
@@ -103,10 +135,14 @@ public final class QaAssessmentCoordinator {
                         uiProbe.browserEngine(),
                         uiProbe.failureReason(),
                         uiProbe.screenshotPath(),
-                        uiProbe.tracePath()));
+                        uiProbe.tracePath(),
+                        failureCategory,
+                        healed.size(),
+                        healingSummary,
+                        uiProbe.domStructureDigest()));
                 if (!uiProbe.passed()) {
                     defects.add(new QaDefectFinding(
-                            "UI functional probe failed on " + targetUrl,
+                            "UI functional probe failed on " + targetUrl + " [" + failureCategory + "]",
                             "Engine " + uiProbe.browserEngine() + " reported: " + uiProbe.failureReason(),
                             "HIGH",
                             "UI_TESTING",
@@ -123,7 +159,74 @@ public final class QaAssessmentCoordinator {
                             uiProbe.browserEngine(),
                             uiProbe.failureReason(),
                             uiProbe.screenshotPath(),
-                            uiProbe.tracePath()));
+                            uiProbe.tracePath(),
+                            failureCategory,
+                            healed.size(),
+                            healingSummary,
+                            uiProbe.domStructureDigest()));
+                }
+                if (!healed.isEmpty()) {
+                    checks.add(new QaExecutedCheck(
+                            "QA-UI-HEAL-01",
+                            "Self-healing UI locator fallback audit",
+                            "UI",
+                            "P2",
+                            "PASSED",
+                            1L,
+                            uiProbe.browserEngine(),
+                            healingSummary,
+                            uiProbe.screenshotPath(),
+                            uiProbe.tracePath(),
+                            UiFailureCategory.LOCATOR_DRIFT,
+                            healed.size(),
+                            healingSummary,
+                            uiProbe.domStructureDigest()));
+                }
+                if ("SELENIUM".equals(normalizedUiEngine) || "BOTH".equals(normalizedUiEngine)) {
+                    SeleniumWebDriverRunner seleniumRunner = new SeleniumWebDriverRunner(
+                            effectiveUiConfig,
+                            spec.screenshotDirectory(),
+                            context.scopeGuard()::assertAuthorized,
+                            seleniumDriverSupplier);
+                    UiProbeResult seleniumProbe = seleniumRunner.probeJourney(targetUrl, steps);
+                    boolean driverMissing = !seleniumProbe.passed()
+                            && seleniumProbe.failureReason() != null
+                            && seleniumProbe.failureReason().contains("Selenium WebDriver unavailable");
+                    String selStatus = driverMissing && "BOTH".equals(normalizedUiEngine)
+                            ? "SKIPPED"
+                            : (seleniumProbe.passed() ? "PASSED" : "FAILED");
+                    if (seleniumProbe.screenshotPath() != null) {
+                        Path p = Path.of(seleniumProbe.screenshotPath());
+                        artifacts.add(new QaCollectedArtifact(
+                                "SELENIUM_SCREENSHOT_PNG",
+                                p.getFileName().toString(),
+                                "image/png",
+                                p.toString(),
+                                null));
+                    }
+                    checks.add(new QaExecutedCheck(
+                            "QA-SELENIUM-01",
+                            "Selenium WebDriver browser automation & form journey check",
+                            "UI",
+                            "P1",
+                            selStatus,
+                            seleniumProbe.durationMs(),
+                            seleniumProbe.browserEngine(),
+                            seleniumProbe.failureReason(),
+                            seleniumProbe.screenshotPath(),
+                            null,
+                            seleniumProbe.failureCategory(),
+                            seleniumProbe.healedLocators() == null ? 0 : seleniumProbe.healedLocators().size(),
+                            summarizeHealing(seleniumProbe.healedLocators()),
+                            seleniumProbe.domStructureDigest()));
+                    if ("FAILED".equals(selStatus)) {
+                        defects.add(new QaDefectFinding(
+                                "Selenium WebDriver check failed on " + targetUrl,
+                                seleniumProbe.failureReason(),
+                                "HIGH",
+                                "UI_TESTING",
+                                "QA-SELENIUM-01"));
+                    }
                 }
             }
         }
@@ -210,26 +313,100 @@ public final class QaAssessmentCoordinator {
                         "API_TESTING",
                         "QA-API-01"));
             }
-            if (effectiveUiConfig.executeMultiStepJourney()) {
-                ApiProbeResult openApiResult = apiRunner.discoverAndValidateOpenApi(targetUrl);
-                if (openApiResult.statusCode() > 0) {
+            if (effectiveUiConfig.executeMultiStepJourney()
+                    || (spec.openApiSpecUrl() != null && !spec.openApiSpecUrl().isBlank())
+                    || spec.runApiMutations()) {
+                boolean mutate = spec.runApiMutations() || effectiveUiConfig.executeMultiStepJourney();
+                ApiContractMutationReport contractReport = apiRunner.validateOpenApiContractAndMutations(
+                        targetUrl, spec.openApiSpecUrl(), mutate);
+                if (contractReport.endpointsDiscovered() > 0 || !contractReport.violations().isEmpty()) {
+                    openApiMutationReportJson = contractReport.toJson();
+                    artifacts.add(new QaCollectedArtifact(
+                            "OPENAPI_MUTATION_JSON",
+                            spec.assessmentKey() + "-openapi-contract.json",
+                            "application/json",
+                            null,
+                            openApiMutationReportJson));
+                    boolean schemaOk = contractReport.schemaViolationCount() == 0;
+                    String schemaReason = schemaOk
+                            ? "Validated " + contractReport.endpointsValidated() + "/"
+                                    + contractReport.endpointsDiscovered() + " OpenAPI endpoint schemas"
+                            : String.join("; ", contractReport.violations());
                     checks.add(new QaExecutedCheck(
                             "QA-API-CONTRACT-01",
-                            "OpenAPI schema discovery & endpoint contract validation",
+                            "OpenAPI schema discovery & recursive JSON Schema validation",
                             "API",
                             "P1",
-                            openApiResult.passed() ? "PASSED" : "FAILED",
-                            openApiResult.durationMs(),
+                            schemaOk ? "PASSED" : "FAILED",
+                            contractReport.durationMs(),
                             "REST_ASSURED_OPENAPI",
-                            openApiResult.failureReason(),
+                            schemaOk ? null : schemaReason,
+                            null,
+                            null,
+                            schemaOk ? UiFailureCategory.NONE : UiFailureCategory.APP_DEFECT,
+                            0,
+                            null,
                             null));
-                    if (!openApiResult.passed()) {
+                    if (!schemaOk) {
                         defects.add(new QaDefectFinding(
-                                "OpenAPI endpoint contract failure on " + openApiResult.url(),
-                                openApiResult.failureReason(),
+                                "OpenAPI contract violation on " + contractReport.specUrl(),
+                                schemaReason,
                                 "HIGH",
                                 "API_TESTING",
                                 "QA-API-CONTRACT-01"));
+                    }
+                    if (contractReport.mutationsExecuted() > 0) {
+                        boolean mutOk = contractReport.unhandled5xxCount() == 0
+                                && contractReport.mutationsSurvived() == 0;
+                        checks.add(new QaExecutedCheck(
+                                "QA-API-MUTATION-01",
+                                "Safe OpenAPI schema mutation & boundary-value resilience testing",
+                                "API",
+                                "P1",
+                                mutOk ? "PASSED" : "FAILED",
+                                contractReport.durationMs(),
+                                "API_MUTATION_ENGINE",
+                                contractReport.summary(),
+                                null,
+                                null,
+                                mutOk ? UiFailureCategory.NONE : UiFailureCategory.APP_DEFECT,
+                                0,
+                                null,
+                                null));
+                        if (!mutOk) {
+                            defects.add(new QaDefectFinding(
+                                    "API mutation/boundary resilience failure",
+                                    contractReport.summary(),
+                                    contractReport.unhandled5xxCount() > 0 ? "HIGH" : "MEDIUM",
+                                    "API_TESTING",
+                                    "QA-API-MUTATION-01"));
+                        }
+                    }
+                }
+                ApiNegativeProbeReport negativeReport = apiRunner.runNegativeAndBoundaryProbes(targetUrl, List.of());
+                if (negativeReport.probesExecuted() > 0) {
+                    checks.add(new QaExecutedCheck(
+                            "QA-API-BOUNDARY-01",
+                            "API boundary query & malformed payload resilience probe",
+                            "API",
+                            "P1",
+                            negativeReport.passed() ? "PASSED" : "FAILED",
+                            negativeReport.durationMs(),
+                            "REST_ASSURED_FUZZER",
+                            negativeReport.passed() ? null : negativeReport.summary(),
+                            null,
+                            null,
+                            negativeReport.passed() ? UiFailureCategory.NONE : UiFailureCategory.APP_DEFECT,
+                            0,
+                            null,
+                            null));
+                    if (!negativeReport.passed()) {
+                        defects.add(new QaDefectFinding(
+                                "API boundary / error handling defect on " + negativeReport.targetUrl(),
+                                negativeReport.summary(),
+                                negativeReport.exceptionDisclosureCount() > 0 ? "HIGH" : "MEDIUM",
+                                "API_TESTING",
+                                "QA-API-BOUNDARY-01"));
                     }
                 }
             }
@@ -374,7 +551,48 @@ public final class QaAssessmentCoordinator {
                 p95Ms,
                 accessibilityScore,
                 List.copyOf(checks),
-                List.copyOf(defects));
+                List.copyOf(defects),
+                List.copyOf(artifacts),
+                openApiMutationReportJson);
+    }
+
+    private static void collectUiArtifacts(UiProbeResult uiProbe, List<QaCollectedArtifact> artifacts) {
+        if (uiProbe.screenshotPath() != null) {
+            Path p = Path.of(uiProbe.screenshotPath());
+            artifacts.add(new QaCollectedArtifact(
+                    "SCREENSHOT_PNG",
+                    p.getFileName().toString(),
+                    "image/png",
+                    p.toString(),
+                    null));
+        }
+        if (uiProbe.tracePath() != null) {
+            Path p = Path.of(uiProbe.tracePath());
+            artifacts.add(new QaCollectedArtifact(
+                    "PLAYWRIGHT_TRACE_ZIP",
+                    p.getFileName().toString(),
+                    "application/zip",
+                    p.toString(),
+                    null));
+        }
+        if (uiProbe.harPath() != null) {
+            Path p = Path.of(uiProbe.harPath());
+            artifacts.add(new QaCollectedArtifact(
+                    "NETWORK_HAR",
+                    p.getFileName().toString(),
+                    "application/json",
+                    p.toString(),
+                    null));
+        }
+        if (uiProbe.logPath() != null) {
+            Path p = Path.of(uiProbe.logPath());
+            artifacts.add(new QaCollectedArtifact(
+                    "CONSOLE_LOG_JSON",
+                    p.getFileName().toString(),
+                    "application/json",
+                    p.toString(),
+                    null));
+        }
     }
 
     private static boolean needsUiOrDom(Set<String> categories) {
@@ -394,5 +612,26 @@ public final class QaAssessmentCoordinator {
             }
         }
         return normalized;
+    }
+
+    private static String summarizeHealing(List<HealedLocatorEvent> healed) {
+        if (healed == null || healed.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        int limit = Math.min(healed.size(), 3);
+        for (int i = 0; i < limit; i++) {
+            HealedLocatorEvent ev = healed.get(i);
+            if (i > 0) {
+                sb.append("; ");
+            }
+            sb.append(ev.originalSelector())
+                    .append(" -> ")
+                    .append(ev.healedSelector())
+                    .append(" (")
+                    .append(ev.strategy())
+                    .append(")");
+        }
+        return sb.toString();
     }
 }

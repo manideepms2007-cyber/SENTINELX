@@ -504,11 +504,25 @@ export function FindingsView({
                             : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-mono text-[10px] text-[#A3E635]">
                             {vuln.scannerName ?? 'SCANNER'} · CVSS {vuln.cvssScore}
+                            {vuln.aspmRiskScore != null ? ` · ASPM ${vuln.aspmRiskScore}` : ''}
                           </span>
-                          <div className="flex gap-1">
+                          <div className="flex flex-wrap gap-1">
+                            {vuln.inCisaKev && <StatusBadge label="CISA KEV" tone="red" />}
+                            {vuln.aspmPriorityTier && (
+                              <StatusBadge
+                                label={vuln.aspmPriorityTier.replace('TIER_', 'T').replace('_', ' ')}
+                                tone={
+                                  vuln.aspmPriorityTier === 'TIER_1_EMERGENCY'
+                                    ? 'red'
+                                    : vuln.aspmPriorityTier === 'TIER_2_HIGH'
+                                      ? 'amber'
+                                      : 'cyan'
+                                }
+                              />
+                            )}
                             <StatusBadge
                               label={vuln.severity}
                               tone={
@@ -657,10 +671,19 @@ export function FindingsView({
                         </p>
                       </div>
                       <div className="rounded border border-[#1F2833] bg-[#10151B] p-2.5 font-mono text-[11px]">
-                        <span className="text-[#6E7B88]">Fix Target</span>
+                        <span className="text-[#6E7B88]">Fix &amp; ASPM Context</span>
                         <p className="mt-1 text-[#F8FAFC]">
                           {activeVuln.fixedVersion ?? (activeVuln.endpointUrl ? 'HTTP/API Hardening' : 'Code Fix')}
                         </p>
+                        {(activeVuln.reachabilityStatus || activeVuln.epssScore != null) && (
+                          <p className="mt-1 text-[10px] text-cyan-300">
+                            {activeVuln.reachabilityStatus ?? 'SCOPED'}
+                            {activeVuln.epssScore != null
+                              ? ` · EPSS ${(activeVuln.epssScore * 100).toFixed(1)}%`
+                              : ''}
+                            {activeVuln.inCisaKev ? ' · KEV ACTIVE' : ''}
+                          </p>
+                        )}
                       </div>
                     </div>
                     {(activeVuln.codeSnippet || activeVuln.evidence) && (

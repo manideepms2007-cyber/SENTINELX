@@ -2,71 +2,27 @@
 
 from __future__ import annotations
 
-import json
-import os
-import urllib.error
-import urllib.request
-
+from sentinelx_ai.agent_router import AgentRouterResult, invoke_free_first_agent
 from sentinelx_ai.code_fixer import generate_code_fix
 from sentinelx_ai.code_optimizer import optimize_code
+from sentinelx_ai.rca_analyzer import analyze_root_causes
+from sentinelx_ai.test_generator import generate_test_cases
 from sentinelx_ai.threat_intel import analyze_threats
 
 
-def _optional_llm_enrichment(prompt: str) -> str | None:
-    """Optionally enriches explanation when GEMINI_API_KEY or OPENAI_API_KEY is explicitly set."""
-    gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if gemini_key:
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/models/"
-            f"gemini-2.0-flash:generateContent?key={gemini_key}"
-        )
-        payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-        req = urllib.request.Request(
-            url,
-            data=payload,
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                doc = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="replace"))
-                candidates = doc.get("candidates") or []
-                if candidates:
-                    parts = candidates[0].get("content", {}).get("parts") or []
-                    if parts and isinstance(parts[0].get("text"), str):
-                        return parts[0]["text"].strip()
-        except Exception:
-            return None
-
-    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if openai_key:
-        payload = json.dumps(
-            {
-                "model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"),
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.2,
-            }
-        ).encode("utf-8")
-        req = urllib.request.Request(
-            "https://api.openai.com/v1/chat/completions",
-            data=payload,
-            headers={
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {openai_key}",
-            },
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=8.0) as resp:
-                doc = json.loads(resp.read(1024 * 1024).decode("utf-8", errors="replace"))
-                choices = doc.get("choices") or []
-                if choices:
-                    content = choices[0].get("message", {}).get("content")
-                    if isinstance(content, str):
-                        return content.strip()
-        except Exception:
-            return None
-    return None
+def _optional_llm_enrichment(
+    prompt: str,
+    *,
+    preferred_provider: str = "auto",
+    free_only: bool = True,
+) -> AgentRouterResult:
+    """Optionally enriches explanation via configured free-first multi-agent cascade."""
+    return invoke_free_first_agent(
+        prompt,
+        preferred_provider=preferred_provider,
+        free_only=free_only,
+        timeout_s=8.0,
+    )
 
 
 def _select_target_finding(
@@ -110,11 +66,18 @@ def answer_copilot_chat(
     line_number: int | None = None,
     selected_finding_id: int | None = None,
     history: list[dict[str, str]] | None = None,
+    executions: list[dict[str, object]] | None = None,
+    logs: list[str] | None = None,
+    discovered_endpoints: list[str] | None = None,
+    preferred_provider: str = "auto",
+    free_only: bool = True,
 ) -> dict[str, object]:
-    """Answers security, QA, code-fix, and optimization questions grounded in workspace state."""
+    """Answers security, QA, code-fix, RCA, test-gen, and optimization queries."""
     vulns = vulnerabilities or []
     qa_bugs = bugs or []
     runs = assessments or []
+    execs = executions or []
+    log_lines = logs or []
     _ = history or []
 
     lower_q = message.lower()
@@ -128,6 +91,21 @@ def answer_copilot_chat(
         code_snippet=code_snippet,
     )
 
+    is_rca = any(
+        k in lower_q
+        for k in ("root cause", "root-cause", "rca", "why did", "correlat", "flaky", "triage")
+    )
+    is_testgen = any(
+        k in lower_q
+        for k in (
+            "generate test",
+            "create test",
+            "write test",
+            "playwright test",
+            "regression test",
+            "test spec",
+        )
+    )
     is_optimize = any(
         k in lower_q
         for k in ("optimiz", "performance", "speed", "faster", "complexity", "refactor")
@@ -143,9 +121,57 @@ def answer_copilot_chat(
 
     code_fix_res: dict[str, object] | None = None
     optimization_res: dict[str, object] | None = None
+    rca_res: dict[str, object] | None = None
+    test_gen_res: dict[str, object] | None = None
     referenced_ids: list[str] = []
 
-    if is_optimize and (code_snippet or (target_item and target_item.get("code_snippet"))):
+    if is_rca:
+        rca_res = analyze_root_causes(
+            project_key=project_key,
+            target_url=target_url,
+            vulnerabilities=vulns,
+            bugs=qa_bugs,
+            executions=execs,
+            logs=log_lines,
+        )
+        intent = "ROOT_CAUSE_ANALYSIS"
+        lines = [
+            f"### Evidence-Grounded Root-Cause Analysis (`{project_key}`)",
+            f"- **Primary Category**: `{rca_res['primary_category']}` "
+            f"(Faithfulness Score: `{rca_res['faithfulness_score']}`)",
+            f"- **Overview**: {rca_res['executive_summary']}",
+        ]
+        for hyp in rca_res["hypotheses"][:3]:
+            for ref in hyp.get("evidence_refs", []):
+                referenced_ids.append(str(ref["ref_id"]))
+            lines.append(
+                f"- **[{hyp['evidence_level']}] {hyp['title']}** — {hyp['root_cause_summary']}"
+            )
+        reply = "\n".join(lines)
+    elif is_testgen:
+        test_gen_res = generate_test_cases(
+            project_key=project_key,
+            target_url=target_url,
+            vulnerabilities=vulns,
+            bugs=qa_bugs,
+            discovered_endpoints=discovered_endpoints,
+            candidate_prompts=[message],
+        )
+        intent = "TEST_GENERATION"
+        lines = [
+            f"### AI Test Case Generator (`{project_key}`)",
+            f"- **Generated Specs**: {test_gen_res['generated_count']} pending human review "
+            f"(dedup skipped: {test_gen_res['skipped_duplicate_count']}, "
+            f"destructive blocked: {test_gen_res['skipped_destructive_count']})",
+        ]
+        for tc in test_gen_res["test_cases"][:4]:
+            referenced_ids.extend(str(c) for c in tc.get("cited_refs", []))
+            lines.append(
+                f"- `{tc['spec_key']}` **[{tc['suite_type']} · {tc['framework']}]** "
+                f"{tc['title']} (`{tc['review_status']}`)"
+            )
+        reply = "\n".join(lines)
+    elif is_optimize and (code_snippet or (target_item and target_item.get("code_snippet"))):
         source_code = code_snippet or str(
             target_item.get("code_snippet") or target_item.get("codeSnippet") or ""
         )
@@ -268,29 +294,43 @@ def answer_copilot_chat(
                 "**optimize code complexity**, or ask about OWASP Web/API/SAST findings."
             )
 
-    llm_note = _optional_llm_enrichment(
+    llm_result = _optional_llm_enrichment(
         f"Project {project_key}. User question: {message[:400]}. "
-        f"Grounded summary: {reply[:700]}. Concise 2-sentence verification tip only:"
+        f"Grounded summary: {reply[:700]}. Concise 2-sentence verification tip only:",
+        preferred_provider=preferred_provider,
+        free_only=free_only,
     )
     mode = "BUILTIN_AI_ENGINE"
-    if llm_note:
-        mode = "HYBRID_LLM"
-        reply = f"{reply}\n\n**LLM Tip:** {llm_note}"
+    if llm_result.text:
+        mode = f"HYBRID_LLM:{llm_result.provider_id.upper()}"
+        reply = (
+            f"{reply}\n\n"
+            f"**AI Agent Tip ({llm_result.provider_id}"
+            f"{' · ' + llm_result.model if llm_result.model else ''}"
+            f" · {llm_result.cost_tier}):** {llm_result.text}"
+        )
 
     return {
         "project_key": project_key,
         "intent": intent,
         "mode": mode,
         "reply": reply,
-        "referenced_ids": referenced_ids,
+        "referenced_ids": list(dict.fromkeys(referenced_ids)),
         "code_fix": code_fix_res,
         "optimization": optimization_res,
         "threat_overview": threat_overview if intent == "THREAT_ANALYSIS" else None,
+        "root_cause_report": rca_res,
+        "generated_tests": test_gen_res,
+        "agent_provider": llm_result.provider_id,
+        "agent_model": llm_result.model,
+        "agent_cost_tier": llm_result.cost_tier,
+        "attempted_providers": list(llm_result.attempted_providers),
         "suggested_prompts": [
+            "Analyze root causes across failed checks and vulnerabilities",
+            "Generate human-reviewed regression tests for this project",
             "Analyze all security threats in this project",
             "Fix the vulnerability at the exact error line",
             "Optimize my code for speed and complexity",
-            "How do I verify the fix with Retest?",
         ],
         "safety_notice": "AI-GENERATED GUIDANCE · VERIFY CODE CHANGES BEFORE DEPLOYING",
     }

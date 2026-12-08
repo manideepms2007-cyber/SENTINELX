@@ -65,6 +65,20 @@ public class RunnerAgentEntity {
     private String capabilities = "DOCKER,PLAYWRIGHT,LOCALHOST";
 
     @NotBlank
+    @Size(max = 255)
+    @Column(name = "allowed_scopes", nullable = false, length = 255)
+    private String allowedScopes = "QA_RUN,API_CONTRACT,API_MUTATION";
+
+    @Column(name = "max_concurrent_jobs", nullable = false)
+    private int maxConcurrentJobs = 2;
+
+    @Column(name = "current_active_jobs", nullable = false)
+    private int currentActiveJobs = 0;
+
+    @Column(name = "token_expires_at")
+    private Instant tokenExpiresAt;
+
+    @NotBlank
     @Size(max = 24)
     @Column(name = "status", nullable = false, length = 24)
     private String status = "REGISTERED";
@@ -172,6 +186,42 @@ public class RunnerAgentEntity {
 
     public Instant getRevokedAt() {
         return revokedAt;
+    }
+
+    public String getAllowedScopes() {
+        return allowedScopes;
+    }
+
+    public void setAllowedScopes(String allowedScopes) {
+        this.allowedScopes = allowedScopes;
+    }
+
+    public int getMaxConcurrentJobs() {
+        return maxConcurrentJobs;
+    }
+
+    public void setMaxConcurrentJobs(int maxConcurrentJobs) {
+        this.maxConcurrentJobs = maxConcurrentJobs;
+    }
+
+    public int getCurrentActiveJobs() {
+        return currentActiveJobs;
+    }
+
+    public void setCurrentActiveJobs(int currentActiveJobs) {
+        this.currentActiveJobs = currentActiveJobs;
+    }
+
+    public Instant getTokenExpiresAt() {
+        return tokenExpiresAt;
+    }
+
+    public void setTokenExpiresAt(Instant tokenExpiresAt) {
+        this.tokenExpiresAt = tokenExpiresAt;
+    }
+
+    public boolean isTokenExpired() {
+        return tokenExpiresAt != null && Instant.now().isAfter(tokenExpiresAt);
     }
 
     public void setRevokedAt(Instant revokedAt) {

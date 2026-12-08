@@ -5,7 +5,9 @@ import {
   sentinelApi,
   type AssessmentSummary,
   type AuditLogSummary,
+  type ExecutionJobSummary,
   type QaAssessmentResultResponse,
+  type QaEvidenceArtifactSummary,
   type ScannerRawEvidenceResponse,
   type SecurityScanResultResponse,
 } from '../../api/client';
@@ -13,6 +15,7 @@ import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
 
 interface MonitorViewProps {
   token: string;
+  projectKey?: string;
   assessments: AssessmentSummary[];
   selectedAssessmentKey: string;
   onSelectAssessmentKey: (key: string) => void;
@@ -25,6 +28,7 @@ interface MonitorViewProps {
 
 export function MonitorView({
   token,
+  projectKey,
   assessments,
   selectedAssessmentKey,
   onSelectAssessmentKey,
@@ -37,6 +41,9 @@ export function MonitorView({
   const [logFilter, setLogFilter] = useState('');
   const [qaResult, setQaResult] = useState<QaAssessmentResultResponse | null>(null);
   const [secResult, setSecResult] = useState<SecurityScanResultResponse | null>(null);
+  const [artifacts, setArtifacts] = useState<QaEvidenceArtifactSummary[]>([]);
+  const [jobs, setJobs] = useState<ExecutionJobSummary[]>([]);
+  const [selectedUiEngine, setSelectedUiEngine] = useState<'PLAYWRIGHT' | 'SELENIUM' | 'BOTH'>('PLAYWRIGHT');
   const [rawEvidence, setRawEvidence] = useState<ScannerRawEvidenceResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [previewObjectUrl, setPreviewObjectUrl] = useState<string | null>(null);
@@ -64,7 +71,9 @@ export function MonitorView({
     Promise.allSettled([
       sentinelApi.getQaResults(token, activeRunKey),
       sentinelApi.getSecurityResults(token, activeRunKey),
-    ]).then(([qaRes, secRes]) => {
+      sentinelApi.listAssessmentArtifacts(token, activeRunKey),
+      projectKey ? sentinelApi.listProjectJobs(token, projectKey) : Promise.resolve<ExecutionJobSummary[]>([]),
+    ]).then(([qaRes, secRes, artRes, jobRes]) => {
       if (!active) return;
       if (qaRes.status === 'fulfilled') {
         setQaResult(qaRes.value);
@@ -72,11 +81,19 @@ export function MonitorView({
       if (secRes.status === 'fulfilled') {
         setSecResult(secRes.value);
       }
+      if (artRes.status === 'fulfilled') {
+        setArtifacts(artRes.value);
+      } else {
+        setArtifacts([]);
+      }
+      if (jobRes.status === 'fulfilled') {
+        setJobs(jobRes.value);
+      }
     });
     return () => {
       active = false;
     };
-  }, [activeRunCompletedAt, activeRunKey, activeRunStatus, token]);
+  }, [activeRunCompletedAt, activeRunKey, activeRunStatus, projectKey, token]);
 
   useEffect(() => {
     return () => {
@@ -96,14 +113,32 @@ export function MonitorView({
         enableBrowserCapture: true,
         captureTrace: true,
         executeMultiStepJourney: true,
+        uiEngine: selectedUiEngine,
+        runApiMutations: true,
       });
       setQaResult(res);
+      if (res.artifacts) {
+        setArtifacts(res.artifacts);
+      }
       await onRefresh();
       onStatus(
-        `QA run completed for ${activeRun.assessmentKey}: ${res.passedCount} passed, ${res.failedCount} failed`,
+        `QA run completed for ${activeRun.assessmentKey} (${selectedUiEngine}): ${res.passedCount} passed, ${res.failedCount} failed`,
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'QA run failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelJob(jobKey: string) {
+    setBusy(true);
+    try {
+      const updated = await sentinelApi.cancelExecutionJob(token, jobKey);
+      setJobs((prev) => prev.map((j) => (j.jobKey === jobKey ? updated : j)));
+      onStatus(`Cancelled execution job ${jobKey}`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Job cancel failed');
     } finally {
       setBusy(false);
     }
@@ -126,15 +161,21 @@ export function MonitorView({
     }
   }
 
-  async function handleRunDast() {
+  async function handleRunDast(includeAgenticAi = false) {
     if (!activeRun) return;
     setBusy(true);
     try {
-      const res = await sentinelApi.executeDast(token, activeRun.assessmentKey, { profile: 'SAFE' });
+      const res = await sentinelApi.executeDast(
+        token,
+        activeRun.assessmentKey,
+        includeAgenticAi
+          ? { profile: 'STANDARD', scanners: ['OWASP_ZAP', 'API_SECURITY', 'AI_LLM_SECURITY'] }
+          : { profile: 'SAFE' },
+      );
       setSecResult(res);
       await onRefresh();
       onStatus(
-        `Black-box DAST/API scan completed for ${activeRun.assessmentKey}: ${res.dastCount ?? 0} OWASP ZAP, ${res.apiSecurityCount ?? 0} API Security finding(s)`,
+        `${includeAgenticAi ? 'Agentic AI & ' : ''}DAST/API scan completed for ${activeRun.assessmentKey}: ${res.dastCount ?? 0} OWASP ZAP, ${res.apiSecurityCount ?? 0} API Security finding(s)`,
       );
     } catch (err) {
       onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'DAST scan failed');
@@ -208,9 +249,19 @@ export function MonitorView({
             MongoDB evidence, and audit telemetry.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canRun && activeRun && activeRun.mode !== 'WHITE_BOX' && (
             <>
+              <select
+                aria-label="Monitor QA Engine Selector"
+                value={selectedUiEngine}
+                onChange={(e) => setSelectedUiEngine(e.target.value as 'PLAYWRIGHT' | 'SELENIUM' | 'BOTH')}
+                className="rounded border border-[#2B3746] bg-[#0A0D10] px-2 py-1.5 font-mono text-[11px] text-[#E6EDF3]"
+              >
+                <option value="PLAYWRIGHT">Playwright</option>
+                <option value="SELENIUM">Selenium</option>
+                <option value="BOTH">Playwright + Selenium</option>
+              </select>
               <button
                 type="button"
                 disabled={busy}
@@ -223,11 +274,20 @@ export function MonitorView({
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleRunDast()}
+                onClick={() => void handleRunDast(false)}
                 className="inline-flex items-center gap-1.5 rounded border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-xs font-semibold text-violet-300 hover:bg-violet-500/20 disabled:opacity-50"
               >
                 <ShieldAlert className="h-3.5 w-3.5" />
                 {busy ? 'Probing...' : 'Run DAST/API'}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRunDast(true)}
+                className="inline-flex items-center gap-1.5 rounded border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-semibold text-cyan-300 hover:bg-cyan-500/20 disabled:opacity-50"
+              >
+                <ShieldAlert className="h-3.5 w-3.5" />
+                {busy ? 'Probing...' : 'Run Agentic AI & DAST'}
               </button>
             </>
           )}
@@ -409,8 +469,21 @@ export function MonitorView({
                         </td>
                         <td className="py-2 pr-3">
                           <span className="text-[#E6EDF3]">{exec.title}</span>
+                          {exec.healingSummary && (
+                            <span className="mt-0.5 block font-mono text-[10px] text-amber-300">
+                              Self-Healed ({exec.healedLocatorCount ?? 0}): {exec.healingSummary}
+                            </span>
+                          )}
+                          {exec.domDigest && (
+                            <span className="mt-0.5 block font-mono text-[10px] text-[#6E7B88]">
+                              DOM Digest: {exec.domDigest}
+                            </span>
+                          )}
                           {exec.failureReason && (
                             <span className="mt-0.5 block font-mono text-[10px] text-rose-300">
+                              {exec.failureCategory && exec.failureCategory !== 'NONE'
+                                ? `[${exec.failureCategory}] `
+                                : ''}
                               {exec.failureReason}
                             </span>
                           )}
@@ -497,6 +570,108 @@ export function MonitorView({
                 alt={`Screenshot for ${previewLabel}`}
                 className="max-h-[420px] w-auto rounded border border-[#2B3746] bg-[#0A0D10]"
               />
+            </Panel>
+          )}
+
+          {artifacts.length > 0 && (
+            <Panel
+              title={`Evidence Collector Vault (${artifacts.length})`}
+              subtitle={`Screenshots, Playwright .zip traces, HAR network logs, console telemetry & OpenAPI mutation reports for ${activeRun.assessmentKey}`}
+            >
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {artifacts.map((art) => (
+                  <div
+                    key={art.id}
+                    className="flex flex-col justify-between rounded border border-[#1F2833] bg-[#0A0D10] p-3 text-xs"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <StatusBadge label={art.artifactType} tone="cyan" />
+                        <span className="font-mono text-[10px] text-[#6E7B88]">{art.storageBackend}</span>
+                      </div>
+                      <p className="mt-1.5 truncate font-mono font-medium text-[#E6EDF3]">{art.fileName}</p>
+                      <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
+                        {art.byteSize} bytes · {art.sha256Digest ? `sha256:${art.sha256Digest.slice(0, 12)}` : 'verified'}
+                      </p>
+                    </div>
+                    <div className="mt-2.5 flex items-center gap-2">
+                      {art.contentType.includes('image/png') && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenScreenshot(art.downloadUrl, art.fileName)}
+                          className="inline-flex items-center gap-1 rounded border border-[#2B3746] px-2 py-1 text-[11px] text-[#CBD5E1] hover:border-[#A3E635]"
+                        >
+                          <ImageIcon className="h-3 w-3 text-[#A3E635]" /> Preview
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadTrace(art.downloadUrl, art.fileName)}
+                        className="inline-flex items-center gap-1 rounded border border-sky-500/40 px-2 py-1 text-[11px] text-sky-300 hover:bg-sky-500/10"
+                      >
+                        <Download className="h-3 w-3" /> Download
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          )}
+
+          {jobs.length > 0 && (
+            <Panel
+              title={`Execution Job Lifecycle Queue (${jobs.length})`}
+              subtitle="Non-root sandboxed worker jobs, retry tracking & self-hosted agent leases"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1F2833] font-mono text-[10px] uppercase text-[#6E7B88]">
+                      <th className="py-2 pr-3">Job Key</th>
+                      <th className="py-2 pr-3">Type</th>
+                      <th className="py-2 pr-3">Target</th>
+                      <th className="py-2 pr-3">Sandbox</th>
+                      <th className="py-2 pr-3">Status</th>
+                      <th className="py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1F2833]">
+                    {jobs.slice(0, 8).map((job) => (
+                      <tr key={job.id} className="hover:bg-[#10151B]">
+                        <td className="py-2 pr-3 font-mono font-semibold text-[#A3E635]">{job.jobKey}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-[#E6EDF3]">{job.jobType}</td>
+                        <td className="py-2 pr-3 font-mono text-[11px] text-[#9FB0C0]">
+                          {job.executionTarget}
+                          {job.assignedAgentKey ? ` (${job.assignedAgentKey})` : ''}
+                        </td>
+                        <td className="py-2 pr-3 font-mono text-[10px] text-[#8B98A5]">
+                          {String(job.sandboxPolicy?.user ?? '10001:10001')} · {job.attemptCount}/{job.maxRetries} retries
+                        </td>
+                        <td className="py-2 pr-3">
+                          <StatusBadge
+                            label={job.status}
+                            tone={job.status === 'COMPLETED' ? 'green' : job.status === 'FAILED' || job.status === 'TIMED_OUT' ? 'red' : 'cyan'}
+                          />
+                        </td>
+                        <td className="py-2 text-right">
+                          {['QUEUED', 'LEASED', 'RUNNING'].includes(job.status) && canRun ? (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleCancelJob(job.jobKey)}
+                              className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                            >
+                              Cancel
+                            </button>
+                          ) : (
+                            <span className="font-mono text-[10px] text-[#6E7B88]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </Panel>
           )}
 

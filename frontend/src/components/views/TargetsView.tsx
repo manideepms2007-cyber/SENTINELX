@@ -286,6 +286,22 @@ export function TargetsView({
     }
   }
 
+  async function handleRotateAgentToken(agentKey: string) {
+    if (!selectedOrgSlug) return;
+    try {
+      const rotated = await sentinelApi.rotateRunnerAgentToken(token, selectedOrgSlug, agentKey);
+      setCreatedAgentBanner({
+        agentKey: rotated.agent.agentKey,
+        token: rotated.plaintextToken,
+      });
+      const refreshed = await sentinelApi.listRunnerAgents(token, selectedOrgSlug);
+      setAgents(refreshed);
+      onStatus(`Rotated token for runner agent ${agentKey}; previous credential invalidated.`);
+    } catch (err) {
+      onError(err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Token rotation failed');
+    }
+  }
+
   async function handleVerifyOwnership(assetId: number) {
     if (!selectedProject) return;
     const submittedToken = (verifyTokenByAsset[assetId] ?? '').trim();
@@ -982,7 +998,7 @@ export function TargetsView({
                 </p>
                 <p className="mt-1 break-all text-[#F8FAFC]">{createdAgentBanner.token}</p>
                 <p className="mt-1 text-[10px] text-[#9FB0C0]">
-                  Heartbeat: curl -X POST -H &quot;X-SentinelX-Agent-Token: {createdAgentBanner.token}&quot; http://localhost:8080/api/v1/agents/{createdAgentBanner.agentKey}/heartbeat
+                  Launch Agent: python -m sentinelx_security.agent_runner --server http://localhost:8080 --agent-key {createdAgentBanner.agentKey} --token {createdAgentBanner.token}
                 </p>
               </div>
             )}
@@ -1000,26 +1016,42 @@ export function TargetsView({
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-[#1F2833] bg-[#0A0D10] p-2.5"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono font-semibold text-[#E6EDF3]">{agent.agentKey}</span>
                         <StatusBadge
                           label={agent.status}
-                          tone={agent.status === 'ONLINE' ? 'green' : agent.status === 'REVOKED' ? 'red' : 'amber'}
+                          tone={agent.status === 'ONLINE' || agent.status === 'IDLE' ? 'green' : agent.status === 'REVOKED' || agent.status === 'OFFLINE' ? 'red' : 'amber'}
                         />
+                        {agent.maxConcurrentJobs !== undefined && (
+                          <StatusBadge
+                            label={`JOBS ${agent.currentActiveJobs ?? 0}/${agent.maxConcurrentJobs}`}
+                            tone="cyan"
+                          />
+                        )}
                       </div>
                       <p className="mt-0.5 text-[11px] text-[#8B98A5]">
                         {agent.displayName} · {agent.capabilities.join(', ')}
+                        {agent.allowedScopes?.length ? ` · Scopes: ${agent.allowedScopes.join(', ')}` : ''}
                         {agent.lastHeartbeatAt ? ` · Last heartbeat ${agent.lastHeartbeatAt}` : ''}
                       </p>
                     </div>
                     {canEditScope && agent.status !== 'REVOKED' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeAgent(agent.agentKey)}
-                        className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
-                      >
-                        Revoke Agent
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleRotateAgentToken(agent.agentKey)}
+                          className="rounded border border-cyan-500/40 px-2 py-1 text-[11px] text-cyan-300 hover:bg-cyan-500/10"
+                        >
+                          Rotate Token
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeAgent(agent.agentKey)}
+                          className="rounded border border-rose-500/40 px-2 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                        >
+                          Revoke Agent
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1030,10 +1062,16 @@ export function TargetsView({
 
         <Panel
           title="Hardened Container Isolation Policy"
-          subtitle="Hardened non-root sandbox posture for scanner execution"
+          subtitle="Hardened non-root sandbox posture for QA & scanner execution"
         >
           <div className="space-y-2.5 text-xs text-[#9FB0C0]">
             <div className="flex flex-wrap gap-1.5">
+              {sandboxPolicy?.docker_daemon_available !== undefined && (
+                <StatusBadge
+                  label={sandboxPolicy.docker_daemon_available ? 'DOCKER SANDBOX READY' : 'SUBPROCESS FALLBACK READY'}
+                  tone={sandboxPolicy.docker_daemon_available ? 'lime' : 'amber'}
+                />
+              )}
               {(sandboxPolicy?.enforcement ?? [
                 'NON_ROOT_UID_10001',
                 'CAP_DROP_ALL',
@@ -1047,10 +1085,10 @@ export function TargetsView({
             </div>
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px] text-[#CBD5E1]">
               <p className="mb-1 flex items-center gap-1.5 text-[#A3E635]">
-                <Terminal className="h-3.5 w-3.5" /> Ephemeral Worker Invocation
+                <Terminal className="h-3.5 w-3.5" /> Ephemeral QA &amp; Security Worker Invocation
               </p>
               <code>
-                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 128 --network none sentinelx/security-worker:latest
+                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 256 --network sentinelx-lab-net sentinelx/qa-runner:latest
               </code>
             </div>
           </div>

@@ -240,3 +240,30 @@ services:
     networks:
       - sentinelx-net
 
+  # ----------------------------------------------------------------------------
+  # Profile: qa-runner (Hardened Non-Root Ephemeral Browser & API Runner Template)
+  # ----------------------------------------------------------------------------
+  qa-runner:
+    build:
+      context: .
+      dockerfile: infrastructure/docker/qa-runner.Dockerfile
+    image: sentinelx/qa-runner:latest
+    container_name: sentinelx-qa-runner
+    profiles: ["qa-runner"]
+    user: "10001:10001"
+    read_only: true
+    init: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    mem_limit: 1024m
+    cpus: 1.5
+    shm_size: 256m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+      - /app/artifacts:rw,nosuid,size=256m
+    networks:
+      - sentinelx-lab-net
+

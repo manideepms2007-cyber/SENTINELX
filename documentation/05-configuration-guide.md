@@ -59,6 +59,28 @@ All local and deployment settings are driven through environment variables loade
 
 ---
 
+## Optional Multi-Agent AI Providers (Free-Cost-First)
+
+When zero external API keys are set, SENTINELX runs deterministically using its built-in AST, threat, RCA, and test generation engines (`DETERMINISTIC_BUILTIN`). Setting any free-tier or BYOK environment variable enables multi-agent enrichment with automatic rate-limit failover:
+
+| Provider | Env Variable(s) | Cost Policy | Default Model & Endpoint |
+|---|---|---|---|
+| **Ollama Local** | `SENTINELX_ENABLE_OLLAMA=true`, `OLLAMA_MODEL` | `LOCAL_FREE` (\$0 unlimited offline) | `qwen2.5-coder:7b` (`http://127.0.0.1:11434/v1/chat/completions`) |
+| **Google Gemini** | `GEMINI_API_KEY` | `FREE_TIER` (\$0 RPM/RPD tier) | `gemini-2.0-flash` |
+| **NVIDIA NIM** | `NVIDIA_API_KEY` | `FREE_TIER` (\$0 prototyping tier) | `meta/llama-3.3-70b-instruct` (`integrate.api.nvidia.com/v1`) |
+| **Groq LPU** | `GROQ_API_KEY` | `FREE_TIER` (\$0 RPM/TPD tier) | `llama-3.3-70b-versatile` (`api.groq.com/openai/v1`) |
+| **OpenRouter (`:free`)** | `OPENROUTER_API_KEY` | `FREE_TIER` (\$0 `:free` suffix models) | `deepseek/deepseek-chat-v3-0324:free` (`openrouter.ai/api/v1`) |
+| **DeepSeek Direct** | `DEEPSEEK_API_KEY` | `PROMO_TRIAL` (signup grant / low-cost) | `deepseek-chat` (`api.deepseek.com`) |
+| **Alibaba Qwen** | `QWEN_API_KEY` / `DASHSCOPE_API_KEY` | `PROMO_TRIAL` (initial token grant) | `qwen-plus` (`dashscope-intl.aliyuncs.com/compatible-mode/v1`) |
+| **Moonshot Kimi** | `KIMI_API_KEY` / `MOONSHOT_API_KEY` | `BYOK_PAID` | `kimi-k2-0711-preview` (`api.moonshot.ai/v1`) |
+| **Perplexity Sonar** | `PERPLEXITY_API_KEY` | `BYOK_PAID` | `sonar` (`api.perplexity.ai`) |
+| **Anthropic Claude** | `ANTHROPIC_API_KEY` | `BYOK_PAID` | `claude-3-5-sonnet-latest` (`api.anthropic.com/v1/messages`) |
+| **OpenAI / Gateway** | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | `BYOK_PAID` (or `FREE_TIER` with custom base URL) | `gpt-4o-mini` |
+
+> **Cost Guard:** By default, `free_only=true` skips `BYOK_PAID` providers during automatic cascades so paid credits are only spent when explicitly requested.
+
+---
+
 ## Production Hardening Checklist
 
 When setting `SENTINELX_ENV=production` or `staging`, `ProductionSecurityValidator` rejects startup if any of the following retain development/placeholder defaults:
