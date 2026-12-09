@@ -59,18 +59,18 @@ public final class QaAssessmentCoordinator {
                     "SECURITY_QA",
                     "P2",
                     "SKIPPED",
-                    1L,
+                    0L,
                     "CONTROL_PLANE",
-                    null,
+                    "Not evaluated: white-box mode runs repository scanners rather than live HTTP/UI QA",
                     null));
             return new QaSuiteReport(
                     spec.assessmentKey(),
                     targetUrl,
                     0,
                     0,
-                    1L,
                     0L,
-                    100,
+                    0L,
+                    null,
                     whiteBoxChecks,
                     List.of());
         }
@@ -85,29 +85,56 @@ public final class QaAssessmentCoordinator {
 
         long startMs = System.currentTimeMillis();
         long p95Ms = 0L;
-        int accessibilityScore = 100;
+        Integer accessibilityScore = null;
 
         UiDriverConfig effectiveUiConfig = context.uiConfig().withTraceAndJourney(
                 spec.captureTrace() || context.uiConfig().captureTrace(),
                 spec.executeMultiStepJourney() || context.uiConfig().executeMultiStepJourney());
         String normalizedUiEngine = spec.uiEngine() == null ? "PLAYWRIGHT"
                 : spec.uiEngine().trim().toUpperCase(Locale.ROOT);
+        boolean runPlaywright = !"SELENIUM".equals(normalizedUiEngine);
+        boolean runSelenium = "SELENIUM".equals(normalizedUiEngine) || "BOTH".equals(normalizedUiEngine);
         List<UiJourneyStep> steps = spec.customJourneySteps() == null ? List.of() : spec.customJourneySteps();
 
-        UiProbeResult uiProbe = null;
+        UiProbeResult playwrightProbe = null;
+        UiProbeResult seleniumProbe = null;
         if (needsUiOrDom(categories)) {
-            Path shotPath = spec.captureScreenshot() && spec.screenshotDirectory() != null
-                    ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-ui.png")
-                    : null;
-            Path tracePath = effectiveUiConfig.captureTrace() && spec.screenshotDirectory() != null
-                    ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-trace.zip")
-                    : null;
-            PlaywrightUiRunner uiRunner = new PlaywrightUiRunner(
-                    effectiveUiConfig,
-                    context.scopeGuard()::assertAuthorized);
-            uiProbe = uiRunner.inspectJourney(targetUrl, shotPath, tracePath, steps);
+            if (runPlaywright) {
+                Path shotPath = spec.captureScreenshot() && spec.screenshotDirectory() != null
+                        ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-ui.png")
+                        : null;
+                Path tracePath = effectiveUiConfig.captureTrace() && spec.screenshotDirectory() != null
+                        ? spec.screenshotDirectory().resolve(spec.assessmentKey() + "-trace.zip")
+                        : null;
+                PlaywrightUiRunner uiRunner = new PlaywrightUiRunner(
+                        effectiveUiConfig,
+                        context.scopeGuard()::assertAuthorized);
+                playwrightProbe = uiRunner.inspectJourney(targetUrl, shotPath, tracePath, steps);
+                collectUiArtifacts(playwrightProbe, artifacts);
+            }
+            if (runSelenium) {
+                SeleniumWebDriverRunner seleniumRunner = new SeleniumWebDriverRunner(
+                        effectiveUiConfig,
+                        spec.screenshotDirectory(),
+                        context.scopeGuard()::assertAuthorized,
+                        seleniumDriverSupplier);
+                seleniumProbe = seleniumRunner.probeJourney(targetUrl, steps);
+                if (seleniumProbe.screenshotPath() != null) {
+                    Path p = Path.of(seleniumProbe.screenshotPath());
+                    artifacts.add(new QaCollectedArtifact(
+                            "SELENIUM_SCREENSHOT_PNG",
+                            p.getFileName().toString(),
+                            "image/png",
+                            p.toString(),
+                            null));
+                }
+            }
+        }
+        UiProbeResult uiProbe = "SELENIUM".equals(normalizedUiEngine)
+                ? seleniumProbe
+                : (playwrightProbe != null ? playwrightProbe : seleniumProbe);
+        if (uiProbe != null && uiProbe.accessibilityAudit() != null) {
             accessibilityScore = uiProbe.accessibilityAudit().score();
-            collectUiArtifacts(uiProbe, artifacts);
         }
 
         if (categories.contains("FUNCTIONAL_QA") || categories.contains("UI_TESTING")) {
@@ -125,9 +152,13 @@ public final class QaAssessmentCoordinator {
                                 uiProbe.consoleErrors(),
                                 uiProbe.failureReason(),
                                 healed);
+                String primaryCaseKey = "SELENIUM".equals(normalizedUiEngine) ? "QA-SELENIUM-01" : "QA-UI-01";
+                String primaryTitle = "SELENIUM".equals(normalizedUiEngine)
+                        ? "Selenium WebDriver browser automation & form journey check"
+                        : "Browser DOM render and functional reachability check";
                 checks.add(new QaExecutedCheck(
-                        "QA-UI-01",
-                        "Browser DOM render and functional reachability check",
+                        primaryCaseKey,
+                        primaryTitle,
                         "UI",
                         "P0",
                         status,
@@ -146,21 +177,31 @@ public final class QaAssessmentCoordinator {
                             "Engine " + uiProbe.browserEngine() + " reported: " + uiProbe.failureReason(),
                             "HIGH",
                             "UI_TESTING",
-                            "QA-UI-01"));
+                            primaryCaseKey));
                 }
                 if (effectiveUiConfig.executeMultiStepJourney()) {
+                    boolean isHttpOnly = "HTTP_HTML_ONLY".equals(uiProbe.browserEngine());
+                    String journeyStatus;
+                    String journeyReason;
+                    if (isHttpOnly) {
+                        journeyStatus = !steps.isEmpty() ? "FAILED" : "SKIPPED";
+                        journeyReason = "Interactive browser capture disabled; multi-step UI journey did not execute";
+                    } else {
+                        journeyStatus = status;
+                        journeyReason = uiProbe.failureReason();
+                    }
                     checks.add(new QaExecutedCheck(
                             "QA-UI-JOURNEY-01",
-                            "Playwright multi-step DOM form & navigation journey",
+                            "Multi-step browser DOM form & navigation journey",
                             "UI",
                             "P1",
-                            status,
+                            journeyStatus,
                             uiProbe.durationMs(),
                             uiProbe.browserEngine(),
-                            uiProbe.failureReason(),
+                            journeyReason,
                             uiProbe.screenshotPath(),
                             uiProbe.tracePath(),
-                            failureCategory,
+                            "FAILED".equals(journeyStatus) ? failureCategory : UiFailureCategory.NONE,
                             healed.size(),
                             healingSummary,
                             uiProbe.domStructureDigest()));
@@ -172,7 +213,7 @@ public final class QaAssessmentCoordinator {
                             "UI",
                             "P2",
                             "PASSED",
-                            1L,
+                            0L,
                             uiProbe.browserEngine(),
                             healingSummary,
                             uiProbe.screenshotPath(),
@@ -182,28 +223,8 @@ public final class QaAssessmentCoordinator {
                             healingSummary,
                             uiProbe.domStructureDigest()));
                 }
-                if ("SELENIUM".equals(normalizedUiEngine) || "BOTH".equals(normalizedUiEngine)) {
-                    SeleniumWebDriverRunner seleniumRunner = new SeleniumWebDriverRunner(
-                            effectiveUiConfig,
-                            spec.screenshotDirectory(),
-                            context.scopeGuard()::assertAuthorized,
-                            seleniumDriverSupplier);
-                    UiProbeResult seleniumProbe = seleniumRunner.probeJourney(targetUrl, steps);
-                    boolean driverMissing = !seleniumProbe.passed()
-                            && seleniumProbe.failureReason() != null
-                            && seleniumProbe.failureReason().contains("Selenium WebDriver unavailable");
-                    String selStatus = driverMissing && "BOTH".equals(normalizedUiEngine)
-                            ? "SKIPPED"
-                            : (seleniumProbe.passed() ? "PASSED" : "FAILED");
-                    if (seleniumProbe.screenshotPath() != null) {
-                        Path p = Path.of(seleniumProbe.screenshotPath());
-                        artifacts.add(new QaCollectedArtifact(
-                                "SELENIUM_SCREENSHOT_PNG",
-                                p.getFileName().toString(),
-                                "image/png",
-                                p.toString(),
-                                null));
-                    }
+                if ("BOTH".equals(normalizedUiEngine) && seleniumProbe != null) {
+                    String selStatus = seleniumProbe.passed() ? "PASSED" : "FAILED";
                     checks.add(new QaExecutedCheck(
                             "QA-SELENIUM-01",
                             "Selenium WebDriver browser automation & form journey check",
@@ -233,55 +254,86 @@ public final class QaAssessmentCoordinator {
 
         if (categories.contains("ACCESSIBILITY_TESTING") && uiProbe != null) {
             AccessibilityAuditResult a11y = uiProbe.accessibilityAudit();
-            boolean a11yPassed = uiProbe.httpStatus() > 0 && a11y.score() >= 80;
-            String reason = uiProbe.httpStatus() <= 0
-                    ? uiProbe.failureReason()
-                    : (a11y.accessibilityFindings().isEmpty()
-                            ? null
-                            : String.join("; ", a11y.accessibilityFindings()));
-            checks.add(new QaExecutedCheck(
-                    "QA-A11Y-01",
-                    "WCAG accessibility landmarks, labels, and alt text check",
-                    "UI",
-                    "P1",
-                    a11yPassed ? "PASSED" : "FAILED",
-                    uiProbe.durationMs(),
-                    uiProbe.browserEngine(),
-                    reason,
-                    uiProbe.screenshotPath()));
-            if (!a11yPassed && uiProbe.httpStatus() > 0) {
-                defects.add(new QaDefectFinding(
-                        "Accessibility score " + a11y.score() + "/100 below threshold (80)",
-                        reason == null ? "Accessibility audit detected WCAG compliance gaps" : reason,
-                        a11y.score() < 50 ? "HIGH" : "MEDIUM",
-                        "ACCESSIBILITY_TESTING",
-                        "QA-A11Y-01"));
+            if (a11y == null) {
+                checks.add(new QaExecutedCheck(
+                        "QA-A11Y-01",
+                        "WCAG accessibility landmarks, labels, and alt text check",
+                        "UI",
+                        "P1",
+                        "FAILED",
+                        uiProbe.durationMs(),
+                        uiProbe.browserEngine(),
+                        uiProbe.failureReason() != null
+                                ? uiProbe.failureReason()
+                                : "Accessibility not evaluated: DOM did not load",
+                        uiProbe.screenshotPath()));
+            } else {
+                boolean a11yPassed = uiProbe.httpStatus() != 0 || uiProbe.passed()
+                        ? a11y.score() >= 80
+                        : false;
+                String reason = a11y.accessibilityFindings().isEmpty()
+                        ? null
+                        : String.join("; ", a11y.accessibilityFindings());
+                checks.add(new QaExecutedCheck(
+                        "QA-A11Y-01",
+                        "WCAG accessibility landmarks, labels, and alt text check",
+                        "UI",
+                        "P1",
+                        a11yPassed ? "PASSED" : "FAILED",
+                        uiProbe.durationMs(),
+                        uiProbe.browserEngine(),
+                        reason,
+                        uiProbe.screenshotPath()));
+                if (!a11yPassed) {
+                    defects.add(new QaDefectFinding(
+                            "Accessibility score " + a11y.score() + "/100 below threshold (80)",
+                            reason == null ? "Accessibility audit detected WCAG compliance gaps" : reason,
+                            a11y.score() < 50 ? "HIGH" : "MEDIUM",
+                            "ACCESSIBILITY_TESTING",
+                            "QA-A11Y-01"));
+                }
             }
         }
 
         if (categories.contains("COMPATIBILITY_TESTING") && uiProbe != null) {
-            List<String> compatIssues = uiProbe.accessibilityAudit().compatibilityFindings();
-            boolean compatPassed = uiProbe.passed() && compatIssues.isEmpty();
-            String reason = !uiProbe.passed()
-                    ? uiProbe.failureReason()
-                    : (compatIssues.isEmpty() ? null : String.join("; ", compatIssues));
-            checks.add(new QaExecutedCheck(
-                    "QA-COMPAT-01",
-                    "Cross-browser DOCTYPE, viewport, and responsive overflow check",
-                    "UI",
-                    "P2",
-                    compatPassed ? "PASSED" : "FAILED",
-                    uiProbe.durationMs(),
-                    uiProbe.browserEngine(),
-                    reason,
-                    uiProbe.screenshotPath()));
-            if (!compatPassed && uiProbe.passed()) {
-                defects.add(new QaDefectFinding(
-                        "Browser compatibility metadata check failed",
-                        reason == null ? "Missing HTML5 DOCTYPE or viewport meta tag" : reason,
-                        "LOW",
-                        "COMPATIBILITY_TESTING",
-                        "QA-COMPAT-01"));
+            AccessibilityAuditResult a11y = uiProbe.accessibilityAudit();
+            if (a11y == null) {
+                checks.add(new QaExecutedCheck(
+                        "QA-COMPAT-01",
+                        "Cross-browser DOCTYPE, viewport, and responsive overflow check",
+                        "UI",
+                        "P2",
+                        "FAILED",
+                        uiProbe.durationMs(),
+                        uiProbe.browserEngine(),
+                        uiProbe.failureReason() != null
+                                ? uiProbe.failureReason()
+                                : "Browser compatibility not evaluated: DOM did not load",
+                        uiProbe.screenshotPath()));
+            } else {
+                List<String> compatIssues = a11y.compatibilityFindings();
+                boolean compatPassed = uiProbe.passed() && compatIssues.isEmpty();
+                String reason = !uiProbe.passed()
+                        ? uiProbe.failureReason()
+                        : (compatIssues.isEmpty() ? null : String.join("; ", compatIssues));
+                checks.add(new QaExecutedCheck(
+                        "QA-COMPAT-01",
+                        "Cross-browser DOCTYPE, viewport, and responsive overflow check",
+                        "UI",
+                        "P2",
+                        compatPassed ? "PASSED" : "FAILED",
+                        uiProbe.durationMs(),
+                        uiProbe.browserEngine(),
+                        reason,
+                        uiProbe.screenshotPath()));
+                if (!compatPassed && uiProbe.passed()) {
+                    defects.add(new QaDefectFinding(
+                            "Browser compatibility metadata check failed",
+                            reason == null ? "Missing HTML5 DOCTYPE or viewport meta tag" : reason,
+                            "LOW",
+                            "COMPATIBILITY_TESTING",
+                            "QA-COMPAT-01"));
+                }
             }
         }
 
@@ -319,14 +371,14 @@ public final class QaAssessmentCoordinator {
                 boolean mutate = spec.runApiMutations() || effectiveUiConfig.executeMultiStepJourney();
                 ApiContractMutationReport contractReport = apiRunner.validateOpenApiContractAndMutations(
                         targetUrl, spec.openApiSpecUrl(), mutate);
+                openApiMutationReportJson = contractReport.toJson();
+                artifacts.add(new QaCollectedArtifact(
+                        "OPENAPI_MUTATION_JSON",
+                        spec.assessmentKey() + "-openapi-contract.json",
+                        "application/json",
+                        null,
+                        openApiMutationReportJson));
                 if (contractReport.endpointsDiscovered() > 0 || !contractReport.violations().isEmpty()) {
-                    openApiMutationReportJson = contractReport.toJson();
-                    artifacts.add(new QaCollectedArtifact(
-                            "OPENAPI_MUTATION_JSON",
-                            spec.assessmentKey() + "-openapi-contract.json",
-                            "application/json",
-                            null,
-                            openApiMutationReportJson));
                     boolean schemaOk = contractReport.schemaViolationCount() == 0;
                     String schemaReason = schemaOk
                             ? "Validated " + contractReport.endpointsValidated() + "/"
@@ -382,32 +434,50 @@ public final class QaAssessmentCoordinator {
                                     "QA-API-MUTATION-01"));
                         }
                     }
-                }
-                ApiNegativeProbeReport negativeReport = apiRunner.runNegativeAndBoundaryProbes(targetUrl, List.of());
-                if (negativeReport.probesExecuted() > 0) {
+                } else {
+                    boolean explicitOrUnreachable = (spec.openApiSpecUrl() != null && !spec.openApiSpecUrl().isBlank())
+                            || apiResult.statusCode() <= 0;
+                    String contractStatus = explicitOrUnreachable ? "FAILED" : "SKIPPED";
                     checks.add(new QaExecutedCheck(
-                            "QA-API-BOUNDARY-01",
-                            "API boundary query & malformed payload resilience probe",
+                            "QA-API-CONTRACT-01",
+                            "OpenAPI schema discovery & recursive JSON Schema validation",
                             "API",
                             "P1",
-                            negativeReport.passed() ? "PASSED" : "FAILED",
-                            negativeReport.durationMs(),
-                            "REST_ASSURED_FUZZER",
-                            negativeReport.passed() ? null : negativeReport.summary(),
+                            contractStatus,
+                            contractReport.durationMs(),
+                            "REST_ASSURED_OPENAPI",
+                            contractReport.summary(),
                             null,
                             null,
-                            negativeReport.passed() ? UiFailureCategory.NONE : UiFailureCategory.APP_DEFECT,
+                            explicitOrUnreachable ? UiFailureCategory.INFRA_FLAKE : UiFailureCategory.NONE,
                             0,
                             null,
                             null));
-                    if (!negativeReport.passed()) {
-                        defects.add(new QaDefectFinding(
-                                "API boundary / error handling defect on " + negativeReport.targetUrl(),
-                                negativeReport.summary(),
-                                negativeReport.exceptionDisclosureCount() > 0 ? "HIGH" : "MEDIUM",
-                                "API_TESTING",
-                                "QA-API-BOUNDARY-01"));
-                    }
+                }
+                ApiNegativeProbeReport negativeReport = apiRunner.runNegativeAndBoundaryProbes(targetUrl, List.of());
+                boolean boundaryOk = negativeReport.probesExecuted() > 0 && negativeReport.passed();
+                checks.add(new QaExecutedCheck(
+                        "QA-API-BOUNDARY-01",
+                        "API boundary query & malformed payload resilience probe",
+                        "API",
+                        "P1",
+                        boundaryOk ? "PASSED" : "FAILED",
+                        negativeReport.durationMs(),
+                        "REST_ASSURED_FUZZER",
+                        boundaryOk ? null : negativeReport.summary(),
+                        null,
+                        null,
+                        boundaryOk ? UiFailureCategory.NONE : UiFailureCategory.APP_DEFECT,
+                        0,
+                        null,
+                        null));
+                if (!boundaryOk && negativeReport.probesExecuted() > 0) {
+                    defects.add(new QaDefectFinding(
+                            "API boundary / error handling defect on " + negativeReport.targetUrl(),
+                            negativeReport.summary(),
+                            negativeReport.exceptionDisclosureCount() > 0 ? "HIGH" : "MEDIUM",
+                            "API_TESTING",
+                            "QA-API-BOUNDARY-01"));
                 }
             }
         }
@@ -454,9 +524,9 @@ public final class QaAssessmentCoordinator {
                     "SECURITY_QA",
                     "P2",
                     "SKIPPED",
-                    1L,
+                    0L,
                     "CONTROL_PLANE",
-                    null,
+                    "Not evaluated in live QA runner: run white-box Security Scan for dependency SCA",
                     null));
         }
 
@@ -531,7 +601,7 @@ public final class QaAssessmentCoordinator {
                     "REGRESSION",
                     "P0",
                     regPassed ? "PASSED" : "FAILED",
-                    1L,
+                    Math.max(0L, System.currentTimeMillis() - startMs),
                     context.suiteName(),
                     regReason,
                     null));

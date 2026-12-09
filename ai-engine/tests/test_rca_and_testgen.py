@@ -118,6 +118,10 @@ def test_ai_test_generator_deduplicates_and_blocks_destructive_specs() -> None:
     assert rca_chat["intent"] == "ROOT_CAUSE_ANALYSIS"
     assert rca_chat["root_cause_report"] is not None
 
+    clean_rca = analyze_root_causes(project_key="CLEAN_NONE")
+    assert clean_rca["primary_category"] == "CLEAN"
+    assert clean_rca["faithfulness_score"] is None
+
     gen_chat = answer_copilot_chat(
         message="Generate regression tests for open issues",
         project_key="GEN_LAB",

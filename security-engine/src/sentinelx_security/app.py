@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hmac
 import os
+import shutil
+import time
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -34,8 +36,11 @@ from sentinelx_security.scanners import (
     correlate_and_enrich_results,
 )
 from sentinelx_security.scanners.container_sandbox import (
+    DEFAULT_QA_RUNNER_IMAGE,
+    DEFAULT_WORKER_IMAGE,
     execute_in_ephemeral_sandbox,
     is_docker_daemon_available,
+    is_docker_image_available,
     sandbox_policy_for_qa,
     sandbox_policy_for_scan,
 )
@@ -252,48 +257,75 @@ def health() -> dict[str, str]:
 
 @app.get("/api/v1/engines")
 def list_engines() -> dict[str, object]:
+    semgrep_cli = bool(shutil.which("semgrep"))
+    trivy_cli = bool(shutil.which("trivy"))
+    gitleaks_cli = bool(shutil.which("gitleaks"))
+    zap_configured = bool(os.getenv("ZAP_BASE_URL", "").strip())
+    docker_ready = is_docker_daemon_available()
+    qa_image_ready = docker_ready and is_docker_image_available(DEFAULT_QA_RUNNER_IMAGE)
+    worker_image_ready = docker_ready and is_docker_image_available(DEFAULT_WORKER_IMAGE)
+    providers = list_agent_providers()
+    configured_llms = [str(p["provider_id"]) for p in providers if p.get("configured")]
+
+    native_sast_sca_any = semgrep_cli or trivy_cli or gitleaks_cli
     return {
         "worker": "sentinelx-python-worker",
         "version": APP_VERSION,
         "engines": [
             {
                 "id": "vulnerability-scanner",
-                "status": "ACTIVE",
+                "status": "ACTIVE" if native_sast_sca_any else "BUILTIN_FALLBACK_ONLY",
                 "support_tier": "GA",
                 "capabilities": [
-                    "SEMGREP_SAST",
-                    "TRIVY_SCA",
-                    "GITLEAKS_SECRETS",
+                    "SEMGREP_CLI" if semgrep_cli else "BUILTIN_AST_SAST",
+                    "TRIVY_CLI" if trivy_cli else "BUILTIN_MANIFEST_SCA",
+                    "GITLEAKS_CLI" if gitleaks_cli else "BUILTIN_SECRET_REGEX",
                     "ASPM_REACHABILITY_KEV",
                 ],
+                "details": {
+                    "semgrep_cli": semgrep_cli,
+                    "trivy_cli": trivy_cli,
+                    "gitleaks_cli": gitleaks_cli,
+                },
             },
             {
                 "id": "api-security",
                 "status": "ACTIVE",
                 "support_tier": "GA",
                 "capabilities": [
-                    "OWASP_ZAP_DAST",
+                    "OWASP_ZAP_DAST" if zap_configured else "BUILTIN_HTTP_TLS_DAST",
                     "BOLA_IDOR_CHECK",
                     "BFLA_AUTH_CHECK",
                     "JWT_HEADER_TLS_AUDIT",
                     "RATE_LIMIT_PROBE",
                     "OWASP_LLM_AGENTIC_PROBE",
                 ],
+                "details": {
+                    "zap_daemon_configured": zap_configured,
+                },
             },
             {
                 "id": "network-security",
-                "status": "ACTIVE",
+                "status": "ACTIVE" if docker_ready else "SCOPE_GUARD_ONLY",
                 "support_tier": "GA",
                 "capabilities": [
-                    "CONTAINER_SANDBOX_ISOLATION",
-                    "NON_ROOT_EPHEMERAL_POLICY",
+                    *(
+                        ["CONTAINER_SANDBOX_ISOLATION", "NON_ROOT_EPHEMERAL_POLICY"]
+                        if docker_ready
+                        else []
+                    ),
                     "TARGET_AUTO_DISCOVERY",
                     "STACK_AND_AUTH_DETECTION",
                 ],
+                "details": {
+                    "docker_daemon_available": docker_ready,
+                    "qa_runner_image_present": qa_image_ready,
+                    "security_worker_image_present": worker_image_ready,
+                },
             },
             {
                 "id": "ai-engine",
-                "status": "ACTIVE",
+                "status": "ACTIVE" if configured_llms else "DETERMINISTIC_ONLY",
                 "support_tier": "GA",
                 "capabilities": [
                     "THREAT_INTELLIGENCE",
@@ -304,35 +336,52 @@ def list_engines() -> dict[str, object]:
                     "AI_TEST_GENERATOR",
                     "FREE_FIRST_MULTI_AGENT_ROUTER",
                 ],
+                "details": {
+                    "configured_providers": configured_llms,
+                    "llm_live_ready": bool(configured_llms),
+                },
             },
-            {"id": "forensics-engine", "status": "INITIALIZED", "support_tier": "PREVIEW"},
+            {
+                "id": "forensics-engine",
+                "status": "INITIALIZED",
+                "support_tier": "PREVIEW",
+                "capabilities": ["SHA256_EVIDENCE_VERIFICATION"],
+            },
         ],
     }
 
 
 @app.get("/api/v1/sandbox/policy")
 def get_sandbox_policy() -> dict[str, object]:
+    docker_ready = is_docker_daemon_available()
+    qa_image = docker_ready and is_docker_image_available(DEFAULT_QA_RUNNER_IMAGE)
+    worker_image = docker_ready and is_docker_image_available(DEFAULT_WORKER_IMAGE)
+    configured_controls = [
+        "NON_ROOT_UID_10001",
+        "CAP_DROP_ALL",
+        "NO_NEW_PRIVILEGES",
+        "READ_ONLY_ROOT",
+        "NO_DOCKER_SOCKET",
+        "WHITEBOX_NETWORK_NONE",
+        "EPHEMERAL_AUTO_DESTROY",
+        "DNS_REBINDING_SSRF_BLOCK",
+    ]
     return {
         "default_whitebox": sandbox_policy_for_scan("WHITEBOX", "SAFE").to_dict(),
         "default_blackbox": sandbox_policy_for_scan("BLACKBOX", "SAFE").to_dict(),
         "default_qa": sandbox_policy_for_qa("QA_FULL_SUITE", network_enabled=True).to_dict(),
-        "docker_daemon_available": is_docker_daemon_available(),
+        "docker_daemon_available": docker_ready,
+        "qa_runner_image_present": qa_image,
+        "security_worker_image_present": worker_image,
+        "effective_sandbox_ready": docker_ready and (qa_image or worker_image),
         "dockerfiles": [
             "infrastructure/docker/security-worker.Dockerfile",
             "infrastructure/docker/qa-runner.Dockerfile",
             "infrastructure/docker/backend.Dockerfile",
             "infrastructure/docker/frontend.Dockerfile",
         ],
-        "enforcement": [
-            "NON_ROOT_UID_10001",
-            "CAP_DROP_ALL",
-            "NO_NEW_PRIVILEGES",
-            "READ_ONLY_ROOT",
-            "NO_DOCKER_SOCKET",
-            "WHITEBOX_NETWORK_NONE",
-            "EPHEMERAL_AUTO_DESTROY",
-            "DNS_REBINDING_SSRF_BLOCK",
-        ],
+        "configured_policy_controls": configured_controls,
+        "enforcement": configured_controls if docker_ready else [],
     }
 
 
@@ -462,12 +511,18 @@ def execute_whitebox_scan(payload: WhiteBoxScanRequest) -> dict[str, object]:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     return {
         "project_key": payload.project_key,
         "repository_url": payload.repository_url,
         "target_host": target_host,
         "profile": payload.profile,
+        "execution_isolation": "IN_PROCESS_SCOPE_GUARDED_HOST",
         "sandbox_policy": sandbox_policy_for_scan("WHITEBOX", payload.profile).to_dict(),
         "scanners_executed": [item.scanner for item in results],
         "total_findings": sum(len(item.findings) for item in results),
@@ -510,16 +565,21 @@ def execute_blackbox_scan(payload: BlackBoxScanRequest) -> dict[str, object]:
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
 
     return {
         "project_key": payload.project_key,
         "target_url": payload.target_url,
         "target_host": target_host,
         "profile": payload.profile,
+        "execution_isolation": "IN_PROCESS_SCOPE_GUARDED_HTTP",
         "sandbox_policy": sandbox_policy_for_scan("BLACKBOX", payload.profile).to_dict(),
         "scanners_executed": [item.scanner for item in results],
         "total_findings": sum(len(item.findings) for item in results),
-        "total_dependencies": 0,
         "aspm_summary": aspm_summary,
         "scanner_results": _serialize_scan_results(results),
     }
@@ -619,6 +679,7 @@ def generate_ai_tests(payload: AiGenerateTestsRequest) -> dict[str, object]:
 
 @app.post("/api/v1/aspm/correlate", dependencies=[Depends(require_worker_token)])
 def correlate_aspm_findings(payload: AspmCorrelateRequest) -> dict[str, object]:
+    started = time.perf_counter()
     raw_findings: list[NormalizedFinding] = []
     for item in payload.findings:
         raw_findings.append(
@@ -655,7 +716,7 @@ def correlate_aspm_findings(payload: AspmCorrelateRequest) -> dict[str, object]:
         scan_type="ASPM",
         mode="CORRELATION",
         exit_code=0,
-        duration_ms=1,
+        duration_ms=max(1, int((time.perf_counter() - started) * 1000)),
         files_scanned=0,
         findings=raw_findings,
     )

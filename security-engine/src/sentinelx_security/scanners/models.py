@@ -88,10 +88,11 @@ class NormalizedFinding:
     fingerprint: str = ""
     reachability_status: str | None = None
     epss_score: float | None = None
-    in_cisa_kev: bool = False
+    in_cisa_kev: bool | None = None
     aspm_risk_score: float | None = None
     aspm_priority_tier: str | None = None
     correlated_endpoints: list[str] = field(default_factory=list)
+    intel_source: str | None = None
 
     def with_fingerprint(self) -> NormalizedFinding:
         if self.fingerprint:
@@ -134,6 +135,7 @@ class NormalizedFinding:
             aspm_risk_score=self.aspm_risk_score,
             aspm_priority_tier=self.aspm_priority_tier,
             correlated_endpoints=list(self.correlated_endpoints),
+            intel_source=self.intel_source,
         )
 
     def to_dict(self) -> dict[str, object]:

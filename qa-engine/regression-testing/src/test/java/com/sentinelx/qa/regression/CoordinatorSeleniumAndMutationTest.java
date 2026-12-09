@@ -115,19 +115,19 @@ public class CoordinatorSeleniumAndMutationTest {
                     "FULL",
                     true,
                     null).withExecutionOptions(false, true, null)
-                    .withAdvancedOptions("BOTH", steps, "/openapi.json", true);
+                    .withAdvancedOptions("SELENIUM", steps, "/openapi.json", true);
 
             QaSuiteReport report = coordinator.execute(spec);
             assertNotNull(report);
             assertTrue(report.checks().stream()
                     .anyMatch(c -> "QA-SELENIUM-01".equals(c.caseKey()) && "PASSED".equals(c.status())));
             assertTrue(report.checks().stream()
+                    .anyMatch(c -> "QA-UI-JOURNEY-01".equals(c.caseKey()) && "PASSED".equals(c.status())));
+            assertTrue(report.checks().stream()
                     .anyMatch(c -> "QA-API-CONTRACT-01".equals(c.caseKey()) && "PASSED".equals(c.status())));
             assertTrue(report.checks().stream()
                     .anyMatch(c -> "QA-API-MUTATION-01".equals(c.caseKey()) && "PASSED".equals(c.status())));
             assertEquals(report.failedCount(), 0);
-            assertTrue(report.artifacts().stream()
-                    .anyMatch(a -> "CONSOLE_LOG_JSON".equals(a.artifactType())));
             assertTrue(report.artifacts().stream()
                     .anyMatch(a -> "OPENAPI_MUTATION_JSON".equals(a.artifactType())));
         } finally {

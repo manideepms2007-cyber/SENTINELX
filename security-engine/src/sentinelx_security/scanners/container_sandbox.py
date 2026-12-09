@@ -253,6 +253,8 @@ class SandboxExecutionResult:
     policy: SandboxPolicy
     artifacts_collected: tuple[str, ...] = ()
     command_preview: str = ""
+    container_isolated: bool = False
+    enforcement_note: str = ""
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -267,6 +269,8 @@ class SandboxExecutionResult:
             "policy": self.policy.to_dict(),
             "artifacts_collected": list(self.artifacts_collected),
             "command_preview": self.command_preview,
+            "container_isolated": self.container_isolated,
+            "enforcement_note": self.enforcement_note,
         }
 
 
@@ -283,6 +287,27 @@ def is_docker_daemon_available(docker_bin: str = "docker", timeout_s: float = 2.
             check=False,
         )
         return proc.returncode == 0 and bool(proc.stdout.strip())
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def is_docker_image_available(
+    image: str = DEFAULT_QA_RUNNER_IMAGE,
+    docker_bin: str = "docker",
+    timeout_s: float = 2.0,
+) -> bool:
+    """Checks whether a local Docker container image exists without triggering remote pulls."""
+    if not image or shutil.which(docker_bin) is None:
+        return False
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [docker_bin, "image", "inspect", image],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+        return proc.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
 
@@ -332,6 +357,16 @@ def execute_in_ephemeral_sandbox(
         raise RuntimeError(
             "Docker daemon is required for SENTINELX_SANDBOX_REQUIRE_DOCKER=true but is unavailable"
         )
+    if (
+        require_docker
+        and docker_ready
+        and docker_available_override is None
+        and runner_fn is None
+        and not is_docker_image_available(image=image, docker_bin=docker_bin)
+    ):
+        raise RuntimeError(
+            f"Container image '{image}' is not built/available locally and require_docker=true"
+        )
 
     exec_fn = runner_fn or subprocess.run
     destroy_fn = cleanup_fn or (lambda name: _force_destroy_container(name, docker_bin=docker_bin))
@@ -358,11 +393,21 @@ def execute_in_ephemeral_sandbox(
                 docker_bin=docker_bin,
             )
             mode = "EPHEMERAL_DOCKER_SANDBOX"
+            container_isolated = True
+            enforcement_note = (
+                "Executed inside ephemeral non-root Docker container with dropped capabilities."
+            )
             preexec = None
             cwd = None
         else:
             run_args = list(command)
-            mode = "SUBPROCESS_ISOLATED_FALLBACK"
+            mode = "HOST_SUBPROCESS_NO_CONTAINER"
+            container_isolated = False
+            enforcement_note = (
+                "Docker unavailable; ran in direct host subprocess with POSIX rlimits only."
+                if os.name == "posix"
+                else "Docker unavailable; ran in host subprocess with no container isolation."
+            )
             preexec = build_host_preexec_limits(active_policy)
             cwd = str(workspace_dir.resolve()) if workspace_dir is not None else str(temp_root)
 
@@ -393,7 +438,7 @@ def execute_in_ephemeral_sandbox(
             if docker_ready:
                 destroyed = destroy_fn(container_name)
             else:
-                destroyed = True
+                destroyed = False
 
         collected: list[str] = []
         if artifact_output_dir is not None:
@@ -411,7 +456,7 @@ def execute_in_ephemeral_sandbox(
         duration_ms = max(1, int((time.perf_counter() - started) * 1000))
         return SandboxExecutionResult(
             execution_mode=mode,
-            container_name=container_name,
+            container_name=container_name if docker_ready else "none",
             exit_code=exit_code,
             timed_out=timed_out,
             destroyed=destroyed,
@@ -421,6 +466,8 @@ def execute_in_ephemeral_sandbox(
             policy=active_policy,
             artifacts_collected=tuple(collected),
             command_preview=preview,
+            container_isolated=container_isolated,
+            enforcement_note=enforcement_note,
         )
     finally:
         shutil.rmtree(temp_root, ignore_errors=True)

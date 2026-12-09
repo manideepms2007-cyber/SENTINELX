@@ -1,6 +1,7 @@
 package com.sentinelx;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -9,9 +10,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.sentinelx.apigateway.CorrelationIdFilter;
 import com.sentinelx.authentication.JwtTokenService;
 import com.sentinelx.authentication.SecurityConfiguration;
+import com.sentinelx.common.UpstreamServiceException;
 import com.sentinelx.orchestration.PlatformStatusController;
+import com.sentinelx.orchestration.SecurityEngineClient;
 import com.sentinelx.persistence.redis.RedisStateService;
 import com.sentinelx.persistence.repository.UserRepository;
+import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -36,6 +41,9 @@ class PlatformStatusControllerTest {
     @MockitoBean
     private UserRepository userRepository;
 
+    @MockitoBean
+    private SecurityEngineClient securityEngineClient;
+
     @Test
     void systemStatusReturnsActiveControlPlaneMetadataAndCorrelationId() throws Exception {
         mockMvc.perform(get("/api/v1/system/status")
@@ -50,25 +58,69 @@ class PlatformStatusControllerTest {
     }
 
     @Test
-    void registeredModulesReturnsAllFivePlatformModules() throws Exception {
+    void registeredModulesReflectRealWorkerStatusAndHonestUnavailableState() throws Exception {
+        when(securityEngineClient.getWorkerEngines()).thenReturn(new SecurityEngineClient.WorkerEnginesResponse(
+                "sentinelx-python-worker",
+                "0.1.0",
+                List.of(
+                        new SecurityEngineClient.WorkerEngineDescriptor(
+                                "vulnerability-scanner",
+                                "BUILTIN_FALLBACK_ONLY",
+                                "GA",
+                                List.of("BUILTIN_AST_SAST", "BUILTIN_MANIFEST_SCA"),
+                                Map.of()),
+                        new SecurityEngineClient.WorkerEngineDescriptor(
+                                "ai-engine",
+                                "DETERMINISTIC_ONLY",
+                                "GA",
+                                List.of("STATIC_THREAT_ANALYSIS"),
+                                Map.of()),
+                        new SecurityEngineClient.WorkerEngineDescriptor(
+                                "forensics-engine",
+                                "INITIALIZED",
+                                "PREVIEW",
+                                List.of("SHA256_EVIDENCE"),
+                                Map.of()))));
+
         mockMvc.perform(get("/api/v1/system/modules"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data", hasSize(5)))
                 .andExpect(jsonPath("$.data[1].supportTier").value("GA"))
-                .andExpect(jsonPath("$.data[2].supportTier").value("GA"))
-                .andExpect(jsonPath("$.data[2].status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data[2].status").value("BUILTIN_FALLBACK_ONLY"))
                 .andExpect(jsonPath("$.data[3].id").value("ai-engine"))
-                .andExpect(jsonPath("$.data[3].status").value("ACTIVE"));
+                .andExpect(jsonPath("$.data[3].status").value("DETERMINISTIC_ONLY"));
+
+        when(securityEngineClient.getWorkerEngines()).thenThrow(new UpstreamServiceException("Connection refused"));
+        mockMvc.perform(get("/api/v1/system/modules"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[2].status").value("UNAVAILABLE"))
+                .andExpect(jsonPath("$.data[3].status").value("UNAVAILABLE"));
     }
 
     @Test
-    void sandboxPolicyEndpointReturnsHardenedContainerDefaults() throws Exception {
+    void sandboxPolicyEndpointDelegatesLiveWorkerAndFailsHonestlyWhenDown() throws Exception {
+        when(securityEngineClient.getSandboxPolicy()).thenReturn(new SecurityEngineClient.SandboxPolicyResponse(
+                Map.of("user", "10001:10001", "network_mode", "none"),
+                Map.of("user", "10001:10001", "network_mode", "sentinelx-lab-net"),
+                false,
+                false,
+                false,
+                false,
+                List.of("infrastructure/docker/qa-runner.Dockerfile"),
+                List.of()));
+
         mockMvc.perform(get("/api/v1/system/sandbox-policy"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.default_whitebox.user").value("10001:10001"))
-                .andExpect(jsonPath("$.data.default_whitebox.network_mode").value("none"));
+                .andExpect(jsonPath("$.data.default_whitebox.network_mode").value("none"))
+                .andExpect(jsonPath("$.data.docker_daemon_available").value(false));
+
+        when(securityEngineClient.getSandboxPolicy()).thenThrow(new UpstreamServiceException("Worker down"));
+        mockMvc.perform(get("/api/v1/system/sandbox-policy"))
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.errorCode").value("WORKER_UNAVAILABLE"));
     }
 
     @Test

@@ -2,11 +2,9 @@ package com.sentinelx;
 
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasItem;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -207,13 +205,10 @@ class QaEngineIntegrationTest {
             long bugId = execData.get("bugs").get(0).get("id").asLong();
             String shotName = assessmentKey + "-ui.png";
 
-            // Authenticated PNG screenshot download works; cross-tenant blocked
-            MvcResult pngRes = mockMvc.perform(get("/api/v1/assessments/" + assessmentKey + "/screenshots/" + shotName)
+            // When browser capture is disabled, no fake screenshot is fabricated (404 on download)
+            mockMvc.perform(get("/api/v1/assessments/" + assessmentKey + "/screenshots/" + shotName)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
-                    .andExpect(status().isOk())
-                    .andExpect(content().contentType(MediaType.IMAGE_PNG))
-                    .andReturn();
-            assertTrue(pngRes.getResponse().getContentAsByteArray().length > 100);
+                    .andExpect(status().isNotFound());
 
             mockMvc.perform(get("/api/v1/assessments/" + assessmentKey + "/screenshots/" + shotName)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + otherToken))

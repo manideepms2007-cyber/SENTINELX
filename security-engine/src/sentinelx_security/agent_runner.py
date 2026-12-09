@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import platform
+import shutil
 import socket
 import sys
 import time
@@ -16,22 +18,39 @@ from dataclasses import dataclass
 from typing import Any
 
 from sentinelx_security.discovery import discover_target_stack
+from sentinelx_security.scanners.api_security_adapter import run_api_security_scan
 from sentinelx_security.scanners.container_sandbox import (
+    DEFAULT_QA_RUNNER_IMAGE,
     SandboxExecutionResult,
     execute_in_ephemeral_sandbox,
     is_docker_daemon_available,
+    is_docker_image_available,
     sandbox_policy_for_qa,
 )
+from sentinelx_security.scanners.http_client import scoped_http_request
 from sentinelx_security.scope_guard import AllowlistGuard, ScopeViolationError
 
-DEFAULT_AGENT_CAPABILITIES = (
-    "DOCKER_SANDBOX",
-    "PLAYWRIGHT",
-    "SELENIUM",
-    "API_CONTRACT",
-    "API_MUTATION",
+BASE_AGENT_CAPABILITIES = (
+    "HTTP_PROBE",
+    "TARGET_DISCOVERY",
+    "API_SECURITY_PROBE",
     "LOCALHOST",
 )
+
+
+def detect_agent_capabilities() -> list[str]:
+    """Reports only genuinely available runtime capabilities on this agent host."""
+    caps = list(BASE_AGENT_CAPABILITIES)
+    if is_docker_daemon_available():
+        caps.append("DOCKER_DAEMON_READY")
+        if is_docker_image_available(DEFAULT_QA_RUNNER_IMAGE):
+            caps.append("DOCKER_SANDBOX")
+    if importlib.util.find_spec("playwright") is not None or shutil.which("playwright"):
+        caps.append("PLAYWRIGHT")
+    return caps
+
+
+DEFAULT_AGENT_CAPABILITIES = tuple(BASE_AGENT_CAPABILITIES)
 
 
 @dataclass(frozen=True)
@@ -84,9 +103,7 @@ def send_heartbeat(
     http_fn: HttpCallFn = _http_json,
 ) -> dict[str, Any]:
     base = config.server_url.rstrip("/")
-    caps = list(config.capabilities)
-    if is_docker_daemon_available() and "DOCKER_DAEMON_READY" not in caps:
-        caps.append("DOCKER_DAEMON_READY")
+    caps = detect_agent_capabilities()
     status_code, response = http_fn(
         f"{base}/api/v1/agents/{config.agent_key}/heartbeat",
         method="POST",
@@ -134,7 +151,7 @@ def execute_leased_job(
     require_docker: bool = False,
     docker_available_override: bool | None = None,
 ) -> dict[str, Any]:
-    """Executes a leased job safely inside an ephemeral non-root sandbox."""
+    """Executes real scoped target discovery, HTTP/OpenAPI checks, and optional sandboxed checks."""
     job = (
         leased_payload.get("job")
         if isinstance(leased_payload.get("job"), dict)
@@ -160,88 +177,195 @@ def execute_leased_job(
         timeout_s=timeout_s,
     )
 
-    if target_url:
-        guard = AllowlistGuard.from_authorized_targets(authorized_targets)
-        try:
-            guard.assert_authorized(target_url)
-        except ScopeViolationError as exc:
-            return {
-                "leaseToken": leased_payload.get("leaseToken", ""),
-                "status": "FAILED",
-                "failureReason": f"SSRF/Scope block on agent before sandbox launch: {exc}",
-                "executionMode": "BLOCKED_BY_SCOPE_GUARD",
-                "checks": [
-                    {
-                        "caseKey": f"AGENT-{job_key}-SCOPE",
-                        "title": "Agent Scope & SSRF Verification",
-                        "suiteType": "SECURITY_GUARD",
-                        "status": "FAILED",
-                        "durationMs": 1,
-                        "browserOrClient": "SentinelX-SelfHosted-Agent",
-                        "failureReason": str(exc),
-                    }
-                ],
-                "artifacts": [],
-            }
-
-    probe_script = (
-        "import json, os; "
-        "print(json.dumps({'ok': True, 'job_key': os.getenv('SENTINELX_JOB_KEY'), "
-        "'uid': getattr(os, 'getuid', lambda: -1)()}))"
-    )
-    sbx: SandboxExecutionResult = execute_in_ephemeral_sandbox(
-        ["python", "-c", probe_script],
-        policy=policy,
-        extra_env={"SENTINELX_JOB_KEY": job_key},
-        require_docker=require_docker,
-        docker_available_override=docker_available_override,
-    )
-
-    discovery_summary: dict[str, Any] = {}
-    if target_url:
-        guard = AllowlistGuard.from_authorized_targets(authorized_targets)
-        discovery_summary = discover_target_stack(target_url, guard).to_dict()
-
-    checks = [
-        {
-            "caseKey": f"AGENT-SANDBOX-{job_key[:8]}",
-            "title": f"Isolated Sandbox Probe ({sbx.execution_mode})",
-            "suiteType": job_type,
-            "status": "PASSED" if sbx.exit_code == 0 and not sbx.timed_out else "FAILED",
-            "durationMs": sbx.duration_ms,
-            "browserOrClient": f"AgentContainer/{sbx.container_name}",
-            "failureReason": sbx.stderr or None,
+    if not target_url:
+        return {
+            "leaseToken": leased_payload.get("leaseToken", ""),
+            "status": "FAILED",
+            "executionMode": "MISSING_TARGET_URL",
+            "containerName": "none",
+            "destroyed": False,
+            "durationMs": 1,
+            "failureReason": (
+                "Leased job omitted targetUrl; cannot run checks without an authorized target"
+            ),
+            "checks": [
+                {
+                    "caseKey": f"AGENT-TARGET-{job_key[:8]}",
+                    "title": "Agent Target Scope & HTTP Execution",
+                    "suiteType": job_type,
+                    "status": "FAILED",
+                    "durationMs": 1,
+                    "browserOrClient": "SentinelX-SelfHosted-Agent",
+                    "failureReason": "Leased job has empty targetUrl",
+                }
+            ],
+            "artifacts": [],
+            "summary": {"platform": platform.platform(), "sandboxPolicy": policy.to_dict()},
         }
-    ]
-    artifacts = [
+
+    guard = AllowlistGuard.from_authorized_targets(authorized_targets)
+    try:
+        guard.assert_authorized(target_url)
+    except ScopeViolationError as exc:
+        return {
+            "leaseToken": leased_payload.get("leaseToken", ""),
+            "status": "FAILED",
+            "failureReason": f"SSRF/Scope block on agent before sandbox launch: {exc}",
+            "executionMode": "BLOCKED_BY_SCOPE_GUARD",
+            "containerName": "none",
+            "destroyed": False,
+            "checks": [
+                {
+                    "caseKey": f"AGENT-{job_key}-SCOPE",
+                    "title": "Agent Scope & SSRF Verification",
+                    "suiteType": "SECURITY_GUARD",
+                    "status": "FAILED",
+                    "durationMs": 1,
+                    "browserOrClient": "SentinelX-SelfHosted-Agent",
+                    "failureReason": str(exc),
+                }
+            ],
+            "artifacts": [],
+        }
+
+    started = time.perf_counter()
+    checks: list[dict[str, Any]] = []
+    discovery = discover_target_stack(target_url, guard)
+    discovery_summary = discovery.to_dict()
+
+    http_outcome = scoped_http_request(
+        target_url, guard, method="GET", timeout_s=min(8.0, timeout_s)
+    )
+    http_ok = http_outcome.status_code >= 200 and http_outcome.status_code < 400
+    checks.append(
         {
-            "artifactType": "EXECUTION_LOG_TXT",
-            "fileName": f"{job_key}-agent-sandbox.log",
-            "contentType": "text/plain",
-            "inlineText": (
-                f"container={sbx.container_name}\n"
-                f"mode={sbx.execution_mode}\n"
-                f"destroyed={sbx.destroyed}\n"
-                f"stdout={sbx.stdout}\n"
-                f"stderr={sbx.stderr}\n"
-                f"discovery={json.dumps(discovery_summary)}"
+            "caseKey": f"AGENT-HTTP-{job_key[:8]}",
+            "title": "Agent HTTP reachability & response inspection",
+            "suiteType": "API",
+            "status": "PASSED" if http_ok else "FAILED",
+            "durationMs": max(1, int(http_outcome.duration_ms)),
+            "browserOrClient": "SentinelX-Agent-HTTP/1.1",
+            "failureReason": (
+                http_outcome.error
+                or (f"HTTP {http_outcome.status_code}" if not http_ok else None)
             ),
         }
+    )
+
+    if discovery.api_endpoints:
+        api_scan = run_api_security_scan(
+            target_url,
+            guard,
+            profile="SAFE",
+            api_endpoints=discovery.api_endpoints[:8],
+        )
+        high_crit = [f for f in api_scan.findings if f.severity in {"CRITICAL", "HIGH"}]
+        checks.append(
+            {
+                "caseKey": f"AGENT-API-SEC-{job_key[:8]}",
+                "title": "Agent scoped API security probe on discovered routes",
+                "suiteType": "API",
+                "status": "FAILED" if (api_scan.exit_code != 0 or high_crit) else "PASSED",
+                "durationMs": max(1, api_scan.duration_ms),
+                "browserOrClient": "SentinelX-Agent-API",
+                "failureReason": (
+                    api_scan.error
+                    or (f"{len(high_crit)} HIGH/CRITICAL API finding(s)" if high_crit else None)
+                ),
+            }
+        )
+
+    sbx: SandboxExecutionResult | None = None
+    execution_mode = "AGENT_HOST_HTTP"
+    container_name = "none"
+    destroyed = False
+    docker_err: str | None = None
+    if require_docker or docker_available_override is True:
+        try:
+            real_probe = (
+                "import json, os, urllib.request; "
+                "url=os.getenv('SENTINELX_TARGET_URL',''); "
+                "req=urllib.request.Request(url, method='GET'); "
+                "resp=urllib.request.urlopen(req, timeout=8); "
+                "uid=getattr(os, 'getuid', lambda: -1)(); "
+                "print(json.dumps({'status': resp.status, 'uid': uid}))"
+            )
+            sbx = execute_in_ephemeral_sandbox(
+                ["python", "-c", real_probe],
+                policy=policy,
+                extra_env={"SENTINELX_JOB_KEY": job_key, "SENTINELX_TARGET_URL": target_url},
+                require_docker=require_docker,
+                docker_available_override=docker_available_override,
+            )
+            execution_mode = sbx.execution_mode
+            container_name = sbx.container_name
+            destroyed = sbx.destroyed
+            checks.append(
+                {
+                    "caseKey": f"AGENT-SANDBOX-{job_key[:8]}",
+                    "title": f"Isolated Sandbox HTTP Fetch ({sbx.execution_mode})",
+                    "suiteType": job_type,
+                    "status": "PASSED" if sbx.exit_code == 0 and not sbx.timed_out else "FAILED",
+                    "durationMs": sbx.duration_ms,
+                    "browserOrClient": f"AgentContainer/{sbx.container_name}",
+                    "failureReason": sbx.stderr or None,
+                }
+            )
+        except RuntimeError as exc:
+            docker_err = str(exc)
+            execution_mode = "DOCKER_UNAVAILABLE"
+            checks.append(
+                {
+                    "caseKey": f"AGENT-SANDBOX-{job_key[:8]}",
+                    "title": "Container sandbox availability check",
+                    "suiteType": job_type,
+                    "status": "FAILED",
+                    "durationMs": 1,
+                    "browserOrClient": "SentinelX-Docker",
+                    "failureReason": docker_err,
+                }
+            )
+
+    total_ms = max(1, int((time.perf_counter() - started) * 1000))
+    any_failed = any(c["status"] == "FAILED" for c in checks)
+    failure_reasons = [
+        c["failureReason"]
+        for c in checks
+        if c["status"] == "FAILED" and c["failureReason"]
     ]
-    overall_status = "COMPLETED" if sbx.exit_code == 0 and not sbx.timed_out else "FAILED"
+    log_payload = (
+        f"jobKey={job_key}\n"
+        f"targetUrl={target_url}\n"
+        f"executionMode={execution_mode}\n"
+        f"containerName={container_name}\n"
+        f"containerDestroyed={destroyed}\n"
+        f"httpStatus={http_outcome.status_code}\n"
+        f"discovery={json.dumps(discovery_summary)}\n"
+        + (f"sandboxStdout={sbx.stdout}\nsandboxStderr={sbx.stderr}\n" if sbx else "")
+        + (f"dockerError={docker_err}\n" if docker_err else "")
+    )
     return {
         "leaseToken": leased_payload.get("leaseToken", ""),
-        "status": overall_status,
-        "executionMode": sbx.execution_mode,
-        "containerName": sbx.container_name,
-        "destroyed": sbx.destroyed,
-        "durationMs": sbx.duration_ms,
-        "failureReason": sbx.stderr or None,
+        "status": "FAILED" if any_failed else "COMPLETED",
+        "executionMode": execution_mode,
+        "containerName": container_name,
+        "destroyed": destroyed,
+        "durationMs": total_ms,
+        "failureReason": "; ".join(failure_reasons) if failure_reasons else None,
         "checks": checks,
-        "artifacts": artifacts,
+        "artifacts": [
+            {
+                "artifactType": "EXECUTION_LOG_TXT",
+                "fileName": f"{job_key}-agent-execution.log",
+                "contentType": "text/plain",
+                "inlineText": log_payload,
+            }
+        ],
         "summary": {
             "platform": platform.platform(),
-            "sandboxPolicy": sbx.policy.to_dict(),
+            "capabilities": detect_agent_capabilities(),
+            "sandboxPolicy": policy.to_dict(),
+            "containerIsolated": bool(sbx and sbx.container_isolated),
             "discovery": discovery_summary,
         },
     }

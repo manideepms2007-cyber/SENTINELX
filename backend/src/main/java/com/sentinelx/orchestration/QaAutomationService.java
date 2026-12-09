@@ -210,7 +210,14 @@ public class QaAutomationService {
 
         long p95BudgetMs = (request != null && request.p95BudgetMs() != null) ? request.p95BudgetMs() : 2_000L;
         boolean captureShot = request == null || !Boolean.FALSE.equals(request.captureScreenshot());
-        boolean enableBrowserCapture = request != null && Boolean.TRUE.equals(request.enableBrowserCapture());
+        boolean needsUiBrowser = snapshot.categories().stream().anyMatch(cat -> Set.of(
+                "FUNCTIONAL_QA",
+                "UI_TESTING",
+                "ACCESSIBILITY_TESTING",
+                "COMPATIBILITY_TESTING").contains(cat));
+        boolean enableBrowserCapture = (request != null && request.enableBrowserCapture() != null)
+                ? Boolean.TRUE.equals(request.enableBrowserCapture())
+                : needsUiBrowser;
         boolean captureTrace = (request != null && request.captureTrace() != null)
                 ? request.captureTrace()
                 : (enableBrowserCapture && captureShot);
@@ -354,7 +361,11 @@ public class QaAutomationService {
             summary.put("qaSkipped", outcome.skippedCount());
             summary.put("qaDurationMs", outcome.totalDurationMs());
             summary.put("p95LatencyMs", outcome.p95LatencyMs());
-            summary.put("accessibilityScore", outcome.accessibilityScore());
+            if (outcome.accessibilityScore() != null) {
+                summary.put("accessibilityScore", outcome.accessibilityScore());
+            } else {
+                summary.remove("accessibilityScore");
+            }
             summary.put("bugsLogged", outcome.defects().size());
             summary.put("executionBatchId", batchId);
             if (snapshot.trackedJobKey() != null) {
@@ -368,17 +379,20 @@ public class QaAutomationService {
             AssessmentEntity savedAssessment = assessmentRepository.saveAndFlush(assessment);
 
             if (executionManagerService != null && snapshot.trackedJobKey() != null) {
+                Map<String, Object> jobSummary = new LinkedHashMap<>();
+                jobSummary.put("passedCount", outcome.passedCount());
+                jobSummary.put("failedCount", outcome.failedCount());
+                jobSummary.put("skippedCount", outcome.skippedCount());
+                jobSummary.put("durationMs", outcome.totalDurationMs());
+                jobSummary.put("p95LatencyMs", outcome.p95LatencyMs());
+                if (outcome.accessibilityScore() != null) {
+                    jobSummary.put("accessibilityScore", outcome.accessibilityScore());
+                }
                 executionManagerService.completeInlineJob(
                         snapshot.trackedJobKey(),
                         false,
                         null,
-                        Map.of(
-                                "passedCount", outcome.passedCount(),
-                                "failedCount", outcome.failedCount(),
-                                "skippedCount", outcome.skippedCount(),
-                                "durationMs", outcome.totalDurationMs(),
-                                "p95LatencyMs", outcome.p95LatencyMs(),
-                                "accessibilityScore", outcome.accessibilityScore()));
+                        jobSummary);
             }
 
             auditService.record(
@@ -516,7 +530,9 @@ public class QaAutomationService {
         Map<String, Object> summary = assessment.getSummaryJson();
         long totalDuration = numberOrZero(summary.get("qaDurationMs"));
         long p95Ms = numberOrZero(summary.get("p95LatencyMs"));
-        int a11yScore = (int) (summary.get("accessibilityScore") instanceof Number n ? n.longValue() : 100L);
+        Integer a11yScore = summary.get("accessibilityScore") instanceof Number n
+                ? Integer.valueOf(n.intValue())
+                : null;
 
         List<QaEvidenceArtifactSummary> artifacts = evidenceCollectorService == null
                 ? List.of()

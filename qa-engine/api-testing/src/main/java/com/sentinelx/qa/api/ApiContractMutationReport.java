@@ -28,7 +28,7 @@ public record ApiContractMutationReport(
 
     public double mutationKillRatePercent() {
         if (mutationsExecuted <= 0) {
-            return 100.0;
+            return 0.0;
         }
         return Math.round((mutationsKilled * 1000.0) / mutationsExecuted) / 10.0;
     }

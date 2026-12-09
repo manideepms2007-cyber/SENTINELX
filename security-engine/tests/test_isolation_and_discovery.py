@@ -104,13 +104,17 @@ def test_sandbox_policy_endpoint_and_engine_activation() -> None:
     body = res.json()
     assert body["default_whitebox"]["user"] == "10001:10001"
     assert body["default_whitebox"]["network_mode"] == "none"
-    assert "NON_ROOT_UID_10001" in body["enforcement"]
+    assert "NON_ROOT_UID_10001" in body["configured_policy_controls"]
+    if body["docker_daemon_available"]:
+        assert "NON_ROOT_UID_10001" in body["enforcement"]
+    else:
+        assert body["enforcement"] == []
     assert "infrastructure/docker/security-worker.Dockerfile" in body["dockerfiles"]
 
     engines_res = client.get("/api/v1/engines")
     assert engines_res.status_code == 200
     engines = {item["id"]: item for item in engines_res.json()["engines"]}
-    assert engines["network-security"]["status"] == "ACTIVE"
+    assert engines["network-security"]["status"] in {"ACTIVE", "SCOPE_GUARD_ONLY"}
     assert engines["network-security"]["support_tier"] == "GA"
 
 
@@ -267,39 +271,56 @@ def test_qa_sandbox_execution_teardown_and_secret_isolation(tmp_path: Path, monk
     rebinding = guard.validate("http://rebind.test/latest/meta-data")
     assert not rebinding.authorized
     assert "internal/metadata" in rebinding.reason
+    monkeypatch.undo()
 
-    # Self-hosted runner cycle verification (heartbeat -> poll -> sandbox execute -> result)
-    submitted_payloads: list[dict[str, object]] = []
+    # Self-hosted runner cycle against a live HTTP target executes real checks and logs
+    target_srv = _FastTargetServer(("127.0.0.1", 0), _DemoTargetHandler)
+    target_port = target_srv.server_address[1]
+    target_thread = threading.Thread(target=target_srv.serve_forever, daemon=True)
+    target_thread.start()
+    try:
+        submitted_payloads: list[dict[str, object]] = []
+        live_url = f"http://127.0.0.1:{target_port}/"
 
-    def fake_http(url: str, *, method: str = "POST", headers=None, payload=None, timeout_s=10.0):
-        if url.endswith("/heartbeat"):
-            return 200, {"data": {"status": payload["status"]}}
-        if url.endswith("/jobs/poll"):
-            return 200, {
-                "data": {
-                    "job": {
-                        "jobKey": "job-qa-99",
-                        "jobType": "QA_PLAYWRIGHT_JOURNEY",
-                        "timeoutSeconds": 20,
-                    },
-                    "leaseToken": "lease-abc",
-                    "targetUrl": "",
-                    "authorizedTargets": [],
+        def fake_http(
+            url: str, *, method: str = "POST", headers=None, payload=None, timeout_s=10.0
+        ):
+            if url.endswith("/heartbeat"):
+                return 200, {"data": {"status": payload["status"]}}
+            if url.endswith("/jobs/poll"):
+                return 200, {
+                    "data": {
+                        "job": {
+                            "jobKey": "job-qa-99",
+                            "jobType": "QA_PLAYWRIGHT_JOURNEY",
+                            "timeoutSeconds": 20,
+                        },
+                        "leaseToken": "lease-abc",
+                        "targetUrl": live_url,
+                        "authorizedTargets": [live_url],
+                    }
                 }
-            }
-        if url.endswith("/jobs/job-qa-99/result"):
-            submitted_payloads.append(payload)
-            return 200, {"data": {"status": "COMPLETED", "jobKey": "job-qa-99"}}
-        return 404, {}
+            if url.endswith("/jobs/job-qa-99/result"):
+                submitted_payloads.append(payload)
+                return 200, {"data": {"status": "COMPLETED", "jobKey": "job-qa-99"}}
+            return 404, {}
 
-    agent_cfg = AgentConfig(
-        server_url="http://localhost:8080",
-        agent_key="runner-01",
-        agent_token="sx_agent_tok",
-    )
-    done = run_agent_cycle(agent_cfg, http_fn=fake_http, docker_available_override=False)
-    assert done is not None
-    assert done["status"] == "COMPLETED"
-    assert submitted_payloads[0]["leaseToken"] == "lease-abc"
-    assert submitted_payloads[0]["destroyed"] is True
-    assert len(submitted_payloads[0]["artifacts"]) == 1
+        agent_cfg = AgentConfig(
+            server_url="http://localhost:8080",
+            agent_key="runner-01",
+            agent_token="sx_agent_tok",
+        )
+        done = run_agent_cycle(agent_cfg, http_fn=fake_http, docker_available_override=False)
+        assert done is not None
+        assert done["status"] == "COMPLETED"
+        assert submitted_payloads[0]["leaseToken"] == "lease-abc"
+        assert submitted_payloads[0]["destroyed"] is False
+        assert submitted_payloads[0]["executionMode"] == "AGENT_HOST_HTTP"
+        assert any(
+            c["caseKey"].startswith("AGENT-HTTP-") and c["status"] == "PASSED"
+            for c in submitted_payloads[0]["checks"]
+        )
+        assert len(submitted_payloads[0]["artifacts"]) == 1
+    finally:
+        target_srv.shutdown()
+        target_srv.server_close()

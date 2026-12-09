@@ -151,13 +151,13 @@ export function GovernanceWorkspace({
           ? sentinelApi.listProjectAssessments(token, targetProjectHint)
           : Promise.resolve<AssessmentSummary[]>([]);
         const preBugsPromise = targetProjectHint
-          ? sentinelApi.listProjectBugs(token, targetProjectHint).catch(() => [])
+          ? sentinelApi.listProjectBugs(token, targetProjectHint)
           : Promise.resolve<BugReportSummary[]>([]);
         const preScansPromise = targetProjectHint
-          ? sentinelApi.listProjectScans(token, targetProjectHint).catch(() => [])
+          ? sentinelApi.listProjectScans(token, targetProjectHint)
           : Promise.resolve<ScanSummary[]>([]);
         const preVulnsPromise = targetProjectHint
-          ? sentinelApi.listProjectVulnerabilities(token, targetProjectHint).catch(() => [])
+          ? sentinelApi.listProjectVulnerabilities(token, targetProjectHint)
           : Promise.resolve<VulnerabilitySummary[]>([]);
 
         const [
@@ -273,8 +273,10 @@ export function GovernanceWorkspace({
           setApiKeys(keyList);
           setMembers(memberList);
         })
-        .catch(() => {
-          // Permissions may update smoothly after org selection settles.
+        .catch((err) => {
+          if (active && err instanceof ApiClientError) {
+            setErrorMessage(`[${err.errorCode}] ${err.message}`);
+          }
         });
     }
     return () => {
@@ -290,9 +292,9 @@ export function GovernanceWorkspace({
     Promise.all([
       sentinelApi.listAssets(token, selectedProject),
       sentinelApi.listProjectAssessments(token, selectedProject),
-      sentinelApi.listProjectBugs(token, selectedProject).catch(() => []),
-      sentinelApi.listProjectScans(token, selectedProject).catch(() => []),
-      sentinelApi.listProjectVulnerabilities(token, selectedProject).catch(() => []),
+      sentinelApi.listProjectBugs(token, selectedProject),
+      sentinelApi.listProjectScans(token, selectedProject),
+      sentinelApi.listProjectVulnerabilities(token, selectedProject),
     ])
       .then(([assetList, assessmentList, bugList, scanList, vulnList]) => {
         if (!active) return;
@@ -540,7 +542,15 @@ export function GovernanceWorkspace({
       )}
 
       {(activeView === 'rag' || activeView === 'agents' || activeView === 'score') && (
-        <AiModulesView mode={activeView} assets={visibleAssets} assessments={visibleAssessments} />
+        <AiModulesView
+          mode={activeView}
+          token={token}
+          projectKey={selectedProject}
+          assets={visibleAssets}
+          assessments={visibleAssessments}
+          vulnerabilities={visibleVulnerabilities}
+          modules={modules}
+        />
       )}
 
       {(activeView === 'reports' || activeView === 'integrations') && (
@@ -554,6 +564,8 @@ export function GovernanceWorkspace({
           bugs={visibleBugs}
           scans={visibleScans}
           vulnerabilities={visibleVulnerabilities}
+          apiKeys={visibleApiKeys}
+          modules={modules}
           onGoToApiKeys={() => handleNavigateView('settings')}
         />
       )}

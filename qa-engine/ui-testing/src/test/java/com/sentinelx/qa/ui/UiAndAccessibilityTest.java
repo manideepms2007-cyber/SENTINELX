@@ -74,23 +74,59 @@ public class UiAndAccessibilityTest {
         Path tempDir = Files.createTempDirectory("sentinelx-qa-ui");
         try {
             Path shotFile = tempDir.resolve("ui-check.png");
-            PlaywrightUiRunner runner = new PlaywrightUiRunner(
+            String targetUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+
+            // 1. Explicit HTTP-only mode never synthesizes fake PNG screenshots or fake journey passes.
+            UiDriverConfig httpOnlyCfg = new UiDriverConfig(
+                    "chrome", true, targetUrl, java.time.Duration.ofSeconds(5), false);
+            PlaywrightUiRunner httpOnlyRunner = new PlaywrightUiRunner(
+                    httpOnlyCfg,
+                    url -> {
+                        if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("http://localhost:")) {
+                            throw new SecurityException("Blocked out-of-scope UI target: " + url);
+                        }
+                    });
+            UiProbeResult httpResult = httpOnlyRunner.inspect(targetUrl, shotFile);
+            Assert.assertTrue(httpResult.passed(), httpResult.failureReason());
+            Assert.assertEquals(httpResult.browserEngine(), "HTTP_HTML_ONLY");
+            Assert.assertEquals(httpResult.httpStatus(), 200);
+            Assert.assertEquals(httpResult.pageTitle(), "SentinelX Sample App");
+            Assert.assertTrue(httpResult.interactiveElementCount() >= 2);
+            Assert.assertNull(httpResult.screenshotPath());
+            Assert.assertFalse(Files.exists(shotFile));
+
+            UiProbeResult unexecutedJourney = httpOnlyRunner.inspectJourney(
+                    targetUrl,
+                    shotFile,
+                    null,
+                    java.util.List.of(new UiJourneyStep("ASSERT_TEXT", "h1", null, "Welcome")));
+            Assert.assertFalse(unexecutedJourney.passed());
+            Assert.assertTrue(unexecutedJourney.failureReason().contains("Browser capture disabled"));
+            Assert.assertFalse(Files.exists(shotFile));
+
+            // 2. Live browser capture mode either captures an authentic Playwright PNG or reports unavailability.
+            PlaywrightUiRunner browserRunner = new PlaywrightUiRunner(
                     UiDriverConfig.defaultLocalConfig(),
                     url -> {
                         if (!url.startsWith("http://127.0.0.1:") && !url.startsWith("http://localhost:")) {
                             throw new SecurityException("Blocked out-of-scope UI target: " + url);
                         }
                     });
-            UiProbeResult result = runner.inspect("http://127.0.0.1:" + server.getAddress().getPort() + "/", shotFile);
-            Assert.assertTrue(result.passed());
-            Assert.assertEquals(result.httpStatus(), 200);
-            Assert.assertEquals(result.pageTitle(), "SentinelX Sample App");
-            Assert.assertTrue(result.interactiveElementCount() >= 2);
-            Assert.assertNotNull(result.screenshotPath());
-            Assert.assertTrue(Files.exists(shotFile));
+            UiProbeResult browserResult = browserRunner.inspect(targetUrl, shotFile);
+            if ("PLAYWRIGHT_UNAVAILABLE".equals(browserResult.browserEngine())) {
+                Assert.assertFalse(browserResult.passed());
+                Assert.assertNull(browserResult.screenshotPath());
+                Assert.assertFalse(Files.exists(shotFile));
+            } else {
+                Assert.assertTrue(browserResult.passed(), browserResult.failureReason());
+                Assert.assertEquals(browserResult.httpStatus(), 200);
+                Assert.assertNotNull(browserResult.screenshotPath());
+                Assert.assertTrue(Files.exists(shotFile));
+                Assert.assertTrue(Files.size(shotFile) > 100);
+            }
 
             Assert.expectThrows(SecurityException.class,
-                    () -> runner.inspect("https://example.com/", shotFile));
+                    () -> browserRunner.inspect("https://example.com/", shotFile));
         } finally {
             server.stop(0);
             Files.walk(tempDir)

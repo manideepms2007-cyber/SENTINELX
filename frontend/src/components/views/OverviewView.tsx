@@ -80,8 +80,21 @@ export function OverviewView({
     : 0;
 
   // Transparent coverage indicator computed strictly from actual persisted verified assets & queued/completed assessments
+  const activeModulesCount = modules.filter((m) => m.status === 'ACTIVE').length;
+  const anyModuleUnavailable = modules.some(
+    (m) => m.status === 'UNAVAILABLE' || m.status === 'DEGRADED',
+  );
+  const moduleSummaryLabel =
+    modules.length === 0
+      ? 'MODULE STATUS UNAVAILABLE'
+      : anyModuleUnavailable
+        ? `${activeModulesCount}/${modules.length} MODULES ACTIVE`
+        : `${activeModulesCount}/${modules.length} MODULES ACTIVE`;
+
   const coveragePct =
-    assets.length === 0 ? 0 : Math.round((authorizedCount / assets.length) * 50 + (assessments.length > 0 ? 50 : 0));
+    assets.length === 0
+      ? 0
+      : Math.round((authorizedCount / assets.length) * 50 + (assessments.length > 0 ? 50 : 0));
 
   const trendPoints =
     assessments.length >= 2
@@ -89,7 +102,9 @@ export function OverviewView({
           .slice(0, 8)
           .reverse()
           .map((item) => Math.round((item.categories.length / TESTING_CATEGORIES.length) * 100))
-      : [0, coveragePct];
+      : assessments.length === 1
+        ? [Math.round((assessments[0].categories.length / TESTING_CATEGORIES.length) * 100)]
+        : [];
 
   return (
     <div className="space-y-5">
@@ -105,7 +120,10 @@ export function OverviewView({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <StatusBadge label="SANDBOX ISOLATION & AGENTS ACTIVE" tone="lime" />
+          <StatusBadge
+            label={moduleSummaryLabel}
+            tone={modules.length > 0 && !anyModuleUnavailable ? 'lime' : 'amber'}
+          />
           <StatusBadge label={`${healthyDbCount}/4 STORES UP`} tone={healthyDbCount === 4 ? 'green' : 'amber'} />
         </div>
       </div>
@@ -174,10 +192,16 @@ export function OverviewView({
           className="lg:col-span-2"
         >
           <div className="space-y-4">
-            <SparklineTrendSvg
-              points={trendPoints}
-              label="Assessment Category Coverage Trajectory (% of 10 canonical suites)"
-            />
+            {trendPoints.length > 0 ? (
+              <SparklineTrendSvg
+                points={trendPoints}
+                label="Assessment Category Coverage Trajectory (% of 10 canonical suites)"
+              />
+            ) : (
+              <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 text-[11px] text-[#8B98A5]">
+                No assessment runs recorded yet — execute an assessment to plot real coverage trajectory.
+              </div>
+            )}
             <div>
               <p className="mb-2 text-[11px] font-medium text-[#9FB0C0]">
                 Severity Breakdown (Persisted Findings Store)

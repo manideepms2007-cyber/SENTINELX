@@ -74,11 +74,12 @@ def test_free_only_skips_paid_providers_and_fails_over_gracefully(
     monkeypatch.setenv("KIMI_API_KEY", "sk-kimi-paid")
     monkeypatch.setenv("PERPLEXITY_API_KEY", "pplx-paid")
 
-    # With free_only=True and only paid keys set, router stays in builtin deterministic mode
+    # With free_only=True and only paid keys set, router stays unconfigured honestly
     skipped_paid = invoke_free_first_agent("Summarize SQLi fix", free_only=True)
     assert skipped_paid.text is None
-    assert skipped_paid.provider_id == "builtin"
-    assert skipped_paid.cost_tier == "DETERMINISTIC_BUILTIN"
+    assert skipped_paid.provider_id == "none"
+    assert skipped_paid.cost_tier == "UNCONFIGURED"
+    assert skipped_paid.provider_status == "NO_LIVE_PROVIDER_CONFIGURED"
     assert skipped_paid.attempted_providers == ()
 
     # Add free Gemini + NVIDIA keys, simulate Gemini 429 rate-limit -> failover to NVIDIA NIM
@@ -110,8 +111,11 @@ def test_free_only_skips_paid_providers_and_fails_over_gracefully(
     )
     assert chat_res["agent_provider"] == "nvidia"
     assert chat_res["agent_cost_tier"] == "FREE_TIER"
-    assert chat_res["mode"] == "HYBRID_LLM:NVIDIA"
+    assert chat_res["mode"] == "LIVE_LLM:NVIDIA"
+    assert chat_res["llm_evaluated"] is True
     assert chat_res["attempted_providers"] == ["gemini", "nvidia"]
+    assert "gemini" in chat_res["provider_errors"]
+    assert "429" in chat_res["provider_errors"]["gemini"]
     assert "Parameterize SQL query via %s." in chat_res["reply"]
 
     # Explicit BYOK Claude invocation when free_only=False

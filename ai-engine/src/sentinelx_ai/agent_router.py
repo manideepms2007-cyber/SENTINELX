@@ -4,9 +4,29 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+
+def _redact_url_keys(text: str) -> str:
+    return re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", text)
+
+
+def _format_provider_error(exc: Exception) -> str:
+    if isinstance(exc, urllib.error.HTTPError):
+        body = ""
+        try:
+            if exc.fp is not None:
+                body = exc.read(512).decode("utf-8", errors="replace").strip()
+        except OSError:
+            body = ""
+        msg = f"HTTP {exc.code} {exc.reason or ''}".strip()
+        if body:
+            msg = f"{msg}: {body[:160]}"
+        return _redact_url_keys(msg)
+    return _redact_url_keys(str(exc) or exc.__class__.__name__)
 
 
 @dataclass(frozen=True)
@@ -339,6 +359,8 @@ class AgentRouterResult:
     model: str | None
     cost_tier: str
     attempted_providers: tuple[str, ...]
+    provider_status: str = "NO_LIVE_PROVIDER_CONFIGURED"
+    attempted_errors: dict[str, str] = field(default_factory=dict)
 
 
 def invoke_free_first_agent(
@@ -359,6 +381,7 @@ def invoke_free_first_agent(
         ordered_specs = [chosen] + [p for p in PROVIDER_CATALOG if p.provider_id != pref]
 
     attempted: list[str] = []
+    attempted_errors: dict[str, str] = {}
     for spec in ordered_specs:
         tier = _effective_cost_tier(spec)
         if free_only and tier not in _FREE_ALLOWED_TIERS:
@@ -384,14 +407,37 @@ def invoke_free_first_agent(
                     model=model,
                     cost_tier=tier,
                     attempted_providers=tuple(attempted),
+                    provider_status="LIVE_LLM_RESPONSE",
+                    attempted_errors=attempted_errors,
                 )
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError):
+            attempted_errors[spec.provider_id] = "Provider returned empty response body"
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            json.JSONDecodeError,
+        ) as exc:
+            attempted_errors[spec.provider_id] = _format_provider_error(exc)
             continue
+
+    if attempted:
+        return AgentRouterResult(
+            text=None,
+            provider_id="none",
+            model=None,
+            cost_tier="LIVE_PROVIDER_FAILED",
+            attempted_providers=tuple(attempted),
+            provider_status="ALL_ATTEMPTED_PROVIDERS_FAILED",
+            attempted_errors=attempted_errors,
+        )
 
     return AgentRouterResult(
         text=None,
-        provider_id="builtin",
+        provider_id="none",
         model=None,
-        cost_tier="DETERMINISTIC_BUILTIN",
+        cost_tier="UNCONFIGURED",
         attempted_providers=tuple(attempted),
+        provider_status="NO_LIVE_PROVIDER_CONFIGURED",
+        attempted_errors=attempted_errors,
     )

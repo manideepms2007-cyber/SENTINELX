@@ -374,18 +374,22 @@ public class AiAssistantService {
             entity.setProject(project);
             entity.setCreatedBy(actor);
             entity.setPrimaryCategory(nonBlank(workerResp.primaryCategory(), "CLEAN"));
-            entity.setFaithfulnessScore(BigDecimal.valueOf(workerResp.faithfulnessScore())
-                    .setScale(3, RoundingMode.HALF_UP));
+            entity.setFaithfulnessScore(workerResp.faithfulnessScore() != null
+                    ? BigDecimal.valueOf(workerResp.faithfulnessScore()).setScale(3, RoundingMode.HALF_UP)
+                    : null);
             entity.setObservedFactsCount(workerResp.observedFactsCount());
             entity.setInferredCount(workerResp.inferredCount());
             entity.setHypothesesCount(workerResp.hypothesesCount());
             entity.setExecutiveSummary(nonBlank(workerResp.executiveSummary(), "RCA summary"));
             entity.setPayloadJson(objectMapper.convertValue(workerResp, Map.class));
             AiRcaReportEntity saved = aiRcaReportRepository.saveAndFlush(entity);
+            Map<String, Object> rcaAuditDetails = new LinkedHashMap<>();
+            rcaAuditDetails.put("primaryCategory", nonBlank(workerResp.primaryCategory(), "CLEAN"));
+            if (workerResp.faithfulnessScore() != null) {
+                rcaAuditDetails.put("faithfulnessScore", workerResp.faithfulnessScore());
+            }
             auditService.record(actor, principal.getUsername(), "AI_RCA_ANALYZED", "PROJECT",
-                    project.getProjectKey(), "SUCCESS", ipAddress,
-                    Map.of("primaryCategory", workerResp.primaryCategory(),
-                            "faithfulnessScore", workerResp.faithfulnessScore()));
+                    project.getProjectKey(), "SUCCESS", ipAddress, rcaAuditDetails);
             return saved.getId();
         });
 

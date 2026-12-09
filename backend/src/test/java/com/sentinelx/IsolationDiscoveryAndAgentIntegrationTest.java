@@ -119,8 +119,12 @@ class IsolationDiscoveryAndAgentIntegrationTest {
                 {
                   "default_whitebox": {"user": "10001:10001", "network_mode": "none", "read_only_root": true},
                   "default_blackbox": {"user": "10001:10001", "network_mode": "sentinelx-lab-net", "read_only_root": true},
+                  "docker_daemon_available": false,
+                  "qa_runner_image_present": false,
+                  "security_worker_image_present": false,
+                  "effective_sandbox_ready": false,
                   "dockerfiles": ["infrastructure/docker/security-worker.Dockerfile"],
-                  "enforcement": ["NON_ROOT_UID_10001", "CAP_DROP_ALL", "WHITEBOX_NETWORK_NONE"]
+                  "enforcement": []
                 }
                 """);
     }
@@ -341,7 +345,7 @@ class IsolationDiscoveryAndAgentIntegrationTest {
             mockMvc.perform(get("/api/v1/system/sandbox-policy"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.data.default_whitebox.user").value("10001:10001"))
-                    .andExpect(jsonPath("$.data.enforcement", hasItem("CAP_DROP_ALL")));
+                    .andExpect(jsonPath("$.data.docker_daemon_available").isBoolean());
 
             // 4. Multi-step QA & Playwright trace execution + trace download security check
             MvcResult asmRes = mockMvc.perform(post("/api/v1/projects/" + projectKey + "/assessments")

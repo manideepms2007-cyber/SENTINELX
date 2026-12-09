@@ -134,7 +134,7 @@ export function AuthPanel({
               </p>
               <p className="mt-1 text-xs font-semibold text-[#E6EDF3]">QA Automation Engine</p>
               <p className="mt-0.5 text-[11px] text-[#8B98A5]">
-                Playwright · REST Assured · Semgrep · Trivy · Gitleaks
+                Playwright · Selenium · REST Assured · SAST / DAST Scanners
               </p>
             </div>
           </div>
@@ -146,8 +146,12 @@ export function AuthPanel({
               </span>
               <span>
                 Strict Allowlist:{' '}
-                <strong className="text-[#A3E635]">
-                  {statusMeta?.strictAllowlistEnabled === false ? 'DISABLED' : 'ENFORCED'}
+                <strong className={statusMeta ? 'text-[#A3E635]' : 'text-amber-300'}>
+                  {statusMeta
+                    ? statusMeta.strictAllowlistEnabled
+                      ? 'ENFORCED'
+                      : 'DISABLED'
+                    : 'UNKNOWN (OFFLINE)'}
                 </strong>
               </span>
             </div>
@@ -192,11 +196,10 @@ export function AuthPanel({
                   setMode('login');
                   setError(null);
                 }}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                  mode === 'login'
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'login'
                     ? 'bg-[#1B232D] text-[#A3E635]'
                     : 'text-[#8B98A5] hover:text-[#E6EDF3]'
-                }`}
+                  }`}
               >
                 Sign In
               </button>
@@ -206,11 +209,10 @@ export function AuthPanel({
                   setMode('register');
                   setError(null);
                 }}
-                className={`rounded px-2.5 py-1 font-medium transition-colors ${
-                  mode === 'register'
+                className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'register'
                     ? 'bg-[#1B232D] text-[#A3E635]'
                     : 'text-[#8B98A5] hover:text-[#E6EDF3]'
-                }`}
+                  }`}
               >
                 Register
               </button>

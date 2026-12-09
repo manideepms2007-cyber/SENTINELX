@@ -650,13 +650,21 @@ def run_api_security_scan(
     findings.extend(_probe_error_handling(target_url, endpoints, guard, normalized_profile))
     findings.extend(_probe_rate_limiting(target_url, endpoints, guard, normalized_profile))
 
+    probe_status_zero = 0
+    if normalized_profile != "PASSIVE" and not findings and endpoints:
+        probe_check = scoped_http_request(endpoints[0], guard, method="GET", timeout_s=3.5)
+        if probe_check.status_code == 0 and not probe_check.redirect_blocked:
+            probe_status_zero = 1
+
     safe_endpoints = [redact_url_credentials(ep) for ep in endpoints]
     safe_target = redact_url_credentials(target_url)
     duration_ms = int((time.perf_counter() - started) * 1000)
+    target_unreachable = probe_status_zero == 1 and not findings
     raw_payload: dict[str, object] = {
         "mode": "BUILTIN_API_SECURITY",
         "target_url": safe_target,
         "profile": normalized_profile,
+        "target_reachable": not target_unreachable,
         "endpoints_probed": safe_endpoints,
         "findings_count": len(findings),
         "results": [f.to_dict() for f in findings],
@@ -665,11 +673,12 @@ def run_api_security_scan(
         scanner="API_SECURITY",
         scan_type="API_SECURITY",
         mode="BUILTIN_API_SECURITY",
-        exit_code=0,
+        exit_code=1 if target_unreachable else 0,
         duration_ms=duration_ms,
         files_scanned=len(endpoints),
         findings=findings,
         raw_payload=raw_payload,
+        error="Target API unreachable across HTTP probes" if target_unreachable else None,
         fallback_used=False,
         advisory_db_version="2026.12.05-api-sec-v2",
     ).finalized()

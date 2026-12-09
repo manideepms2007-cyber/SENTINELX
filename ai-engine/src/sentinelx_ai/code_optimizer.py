@@ -411,13 +411,15 @@ def optimize_code(
             f"Applied {len(items)} optimization(s) in {detected_lang} cutting "
             "redundant allocations and hot-loop overhead."
         )
+        evaluated = True
     else:
-        before_c = "Clean O(n)/O(1) baseline"
-        after_c = "Clean O(n)/O(1) baseline"
+        before_c = "Not measured (no supported bottleneck pattern matched)"
+        after_c = "Unchanged"
         summary = (
-            f"No major O(n^2) loops, uncompiled regexes, or SELECT * bottlenecks found in "
+            f"No automated rewrite applied: no supported AST bottleneck rule matched this "
             f"{detected_lang} snippet."
         )
+        evaluated = False
 
     label = file_path or f"optimized.{detected_lang}"
     diff_lines = list(
@@ -431,7 +433,8 @@ def optimize_code(
     )
 
     return {
-        "engine": "BUILTIN_AI_CODE_OPTIMIZER",
+        "engine": "DETERMINISTIC_AST_CODE_OPTIMIZER",
+        "evaluated": evaluated,
         "language": detected_lang,
         "optimizations_count": len(items),
         "estimated_complexity_before": before_c,
@@ -441,5 +444,5 @@ def optimize_code(
         "optimized_code": optimized_code,
         "unified_diff": "\n".join(diff_lines),
         "optimizations": [item.to_dict() for item in items],
-        "safety_notice": "AI-GENERATED OPTIMIZATION · BENCHMARK & RUN TESTS BEFORE MERGING",
+        "safety_notice": "AST OPTIMIZER OUTPUT · BENCHMARK & RUN TESTS BEFORE MERGING",
     }

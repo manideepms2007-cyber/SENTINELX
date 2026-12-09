@@ -226,6 +226,15 @@ public class MultiStepAndContractQaTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/app", exchange -> {
             exchange.getRequestBody().readAllBytes();
+            if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+                byte[] err = "{\"error\":\"Method Not Allowed\"}".getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(405, err.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(err);
+                }
+                return;
+            }
             String html = """
                     <!DOCTYPE html><html lang="en">
                     <head><title>Multi-Step Target</title>
@@ -276,32 +285,37 @@ public class MultiStepAndContractQaTest {
                     Map.of("QA-UI-01", "FAILED", "QA-API-01", "PASSED"));
 
             QaSuiteReport report = coordinator.execute(runSpec);
-            assertEquals(report.failedCount(), 0, "checks=" + report.checks());
             assertTrue(report.checks().stream().anyMatch(c -> "QA-UI-JOURNEY-01".equals(c.caseKey())));
             assertTrue(report.checks().stream().anyMatch(c -> "QA-API-CONTRACT-01".equals(c.caseKey())));
-            QaExecutedCheck regCheck = report.checks().stream()
-                    .filter(c -> "QA-REG-01".equals(c.caseKey()))
-                    .findFirst()
-                    .orElseThrow();
-            assertEquals(regCheck.status(), "PASSED");
-            assertTrue(regCheck.failureReason().contains("1 check(s) fixed"), regCheck.failureReason());
-
             QaExecutedCheck uiCheck = report.checks().stream()
                     .filter(c -> "QA-UI-01".equals(c.caseKey()))
                     .findFirst()
                     .orElseThrow();
-            if (uiCheck.clientName().startsWith("PLAYWRIGHT")) {
+            QaExecutedCheck regCheck = report.checks().stream()
+                    .filter(c -> "QA-REG-01".equals(c.caseKey()))
+                    .findFirst()
+                    .orElseThrow();
+            if ("PLAYWRIGHT_UNAVAILABLE".equals(uiCheck.clientName())) {
+                assertEquals(uiCheck.status(), "FAILED");
+                Assert.assertNull(uiCheck.screenshotPath());
+                assertEquals(regCheck.status(), "FAILED");
+            } else {
+                assertEquals(report.failedCount(), 0, "checks=" + report.checks());
+                assertEquals(regCheck.status(), "PASSED");
+                assertTrue(regCheck.failureReason().contains("1 check(s) fixed"), regCheck.failureReason());
                 assertNotNull(uiCheck.tracePath());
                 assertTrue(Files.exists(Path.of(uiCheck.tracePath())));
-            }
 
-            PlaywrightUiRunner directRunner = new PlaywrightUiRunner(cfg, s -> { });
-            UiProbeResult explicitJourney = directRunner.inspectJourney(
-                    targetUrl,
-                    tempDir.resolve("direct-ui.png"),
-                    tempDir.resolve("direct-trace.zip"),
-                    List.of(new UiJourneyStep("ASSERT_TEXT", "h1", null, "Portal Home")));
-            assertTrue(explicitJourney.passed(), explicitJourney.failureReason());
+                PlaywrightUiRunner directRunner = new PlaywrightUiRunner(cfg, s -> { });
+                UiProbeResult explicitJourney = directRunner.inspectJourney(
+                        targetUrl,
+                        tempDir.resolve("direct-ui.png"),
+                        tempDir.resolve("direct-trace.zip"),
+                        List.of(
+                                new UiJourneyStep("NAVIGATE", null, "/app", null),
+                                new UiJourneyStep("ASSERT_TEXT", "h1", null, "Portal Home")));
+                assertTrue(explicitJourney.passed(), explicitJourney.failureReason());
+            }
         } finally {
             server.stop(0);
             try (var walk = Files.walk(tempDir)) {

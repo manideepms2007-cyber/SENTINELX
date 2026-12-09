@@ -1,14 +1,15 @@
 import { useState } from 'react';
-import { CalendarClock, Download, FileBarChart2, Plug, ShieldCheck } from 'lucide-react';
+import { CalendarClock, Download, FileBarChart2, Plug } from 'lucide-react';
 import {
+  type ApiKeySummary,
   type AssessmentSummary,
   type AssetSummary,
   type BugReportSummary,
+  type PlatformModuleDescriptor,
   type ProjectSummary,
   type ScanSummary,
   type VulnerabilitySummary,
 } from '../../api/client';
-import { INTEGRATION_CATALOG } from '../../data/platformCatalog';
 import { CodeViewer, Panel, StatusBadge } from '../ui/Primitives';
 
 interface ReportsIntegrationsViewProps {
@@ -21,6 +22,8 @@ interface ReportsIntegrationsViewProps {
   bugs?: BugReportSummary[];
   scans?: ScanSummary[];
   vulnerabilities?: VulnerabilitySummary[];
+  apiKeys?: ApiKeySummary[];
+  modules?: PlatformModuleDescriptor[];
   onGoToApiKeys: () => void;
 }
 
@@ -34,6 +37,8 @@ export function ReportsIntegrationsView({
   bugs = [],
   scans = [],
   vulnerabilities = [],
+  apiKeys = [],
+  modules = [],
   onGoToApiKeys,
 }: ReportsIntegrationsViewProps) {
   const [reportType, setReportType] = useState<'EXECUTIVE' | 'TECHNICAL' | 'REMEDIATION'>(
@@ -41,9 +46,11 @@ export function ReportsIntegrationsView({
   );
   const [maxCriticalAllowed, setMaxCriticalAllowed] = useState(0);
   const [scheduleCadence, setScheduleCadence] = useState('WEEKLY');
-  const [scheduleStatus, setScheduleStatus] = useState<string | null>(null);
 
   const authorizedCount = assets.filter((a) => a.authorized).length;
+  const activeApiKeysCount = apiKeys.filter((k) => !k.revokedAt).length;
+  const sandboxModule = modules.find((m) => m.id === 'execution-sandbox');
+  const securityModule = modules.find((m) => m.id === 'security-engine');
 
   function downloadSnapshot(format: 'json' | 'csv') {
     const filename = `sentinelx-${projectKey || 'workspace'}-${reportType.toLowerCase()}.${format}`;
@@ -103,8 +110,8 @@ export function ReportsIntegrationsView({
               Report Center &amp; Evidence Export
             </h1>
             <p className="text-xs text-[#8B98A5]">
-              Export live JSON and CSV workspace snapshots today alongside SHA-256 integrity
-              verification metadata.
+              Export live JSON and CSV workspace snapshots derived directly from PostgreSQL project
+              assessments, scans, and findings.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -163,8 +170,8 @@ export function ReportsIntegrationsView({
               </p>
             </div>
             <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3">
-              <p className="text-[10px] uppercase text-[#6E7B88]">PDF / Chain-of-Custody</p>
-              <p className="mt-1 font-mono text-xs text-cyan-300">SHA-256 Custody Vault</p>
+              <p className="text-[10px] uppercase text-[#6E7B88]">Evidence Storage</p>
+              <p className="mt-1 font-mono text-xs text-cyan-300">Live JSON / CSV Export</p>
             </div>
           </div>
           <CodeViewer
@@ -191,8 +198,18 @@ export function ReportsIntegrationsView({
     );
   }
 
+  const cronSchedule =
+    scheduleCadence === 'DAILY'
+      ? '0 2 * * *'
+      : scheduleCadence === 'MONTHLY'
+        ? '0 2 1 * *'
+        : '0 2 * * 1';
+
   const ghSnippet = `name: SentinelX Security & QA Gate
-on: [pull_request]
+on:
+  pull_request:
+  schedule:
+    - cron: '${cronSchedule}'
 jobs:
   sentinelx:
     runs-on: ubuntu-latest
@@ -202,18 +219,66 @@ jobs:
           curl -sf -X POST "http://localhost:8080/api/v1/projects/${projectKey || 'YOUR_PROJECT'}/assessments" \\
             -H "Content-Type: application/json" \\
             -H "X-API-Key: \${{ secrets.SENTINELX_API_KEY }}" \\
-            -d '{"assetId":1,"mode":"FULL","fullAssessment":true}'`;
+            -d '{"assetId":${assets[0]?.id ?? 1},"mode":"FULL","fullAssessment":true,"maxCriticalAllowed":${maxCriticalAllowed}}'`;
+
+  const liveIntegrations = [
+    {
+      id: 'rest-api',
+      name: 'SentinelX REST API & X-API-Key',
+      status: activeApiKeysCount > 0 ? 'ACTIVE' : 'READY',
+      tone: activeApiKeysCount > 0 ? ('lime' as const) : ('cyan' as const),
+      detail: `${activeApiKeysCount} active API key(s) in org ${selectedOrgSlug || 'default'} for CI automation.`,
+      meta: 'Implemented: POST /api/v1/projects/{key}/assessments',
+    },
+    {
+      id: 'execution-sandbox',
+      name: 'Ephemeral Execution Sandbox',
+      status: sandboxModule?.status ?? 'UNKNOWN',
+      tone: sandboxModule?.status === 'ACTIVE' ? ('lime' as const) : ('amber' as const),
+      detail:
+        sandboxModule?.status === 'ACTIVE'
+          ? 'Worker sandbox subsystem reported ACTIVE by Control Plane.'
+          : 'Check Targets -> Container Policy for live Docker image & daemon readiness.',
+      meta: sandboxModule?.runtime ?? 'Container / Host Runner',
+    },
+    {
+      id: 'security-worker',
+      name: 'Python Security & AI Worker',
+      status: securityModule?.status ?? 'UNKNOWN',
+      tone: securityModule?.status === 'ACTIVE' ? ('lime' as const) : ('amber' as const),
+      detail:
+        securityModule?.status === 'ACTIVE'
+          ? 'FastAPI security, ASPM & AI copilot worker reachable from backend.'
+          : 'Start security-engine worker to enable SAST/DAST/ASPM and AI endpoints.',
+      meta: securityModule?.runtime ?? 'FastAPI (:8000)',
+    },
+    {
+      id: 'github-actions',
+      name: 'GitHub Actions Workflow Template',
+      status: 'CLIENT TEMPLATE',
+      tone: 'cyan' as const,
+      detail: 'Copy the generated YAML workflow below into .github/workflows/sentinelx.yml.',
+      meta: 'Requires X-API-Key secret in GitHub repo',
+    },
+    {
+      id: 'external-webhooks',
+      name: 'Jira / Slack / GitLab / Jenkins Connectors',
+      status: 'NOT IMPLEMENTED',
+      tone: 'neutral' as const,
+      detail: 'External bi-directional webhook connectors are not implemented in this build.',
+      meta: 'Use JSON/CSV exports or REST API Polling instead',
+    },
+  ];
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-[#F8FAFC]">
-            Integrations, CI/CD Security Gate &amp; Schedules
+            Integrations &amp; CI Workflow Generator
           </h1>
           <p className="text-xs text-[#8B98A5]">
-            Connect GitHub Actions with real scoped API keys (<code>sx_live_*</code>) and configure
-            CI pass/fail policies.
+            Live subsystem connectivity and GitHub Actions workflow snippets using scoped API keys.
           </p>
         </div>
         <button
@@ -221,12 +286,12 @@ jobs:
           onClick={onGoToApiKeys}
           className="rounded bg-[#A3E635] px-3 py-1.5 text-xs font-semibold text-[#0A0D10] hover:bg-[#BEF264]"
         >
-          Manage Scoped API Keys
+          Manage Scoped API Keys ({activeApiKeysCount} active)
         </button>
       </div>
 
       <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        {INTEGRATION_CATALOG.map((item) => (
+        {liveIntegrations.map((item) => (
           <Panel key={item.id} className="flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between gap-2">
@@ -234,15 +299,12 @@ jobs:
                   <Plug className="h-3.5 w-3.5 text-[#A3E635]" />
                   {item.name}
                 </span>
-                <StatusBadge
-                  label={item.connected ? 'ACTIVE' : 'PLANNED'}
-                  tone={item.connected ? 'lime' : 'neutral'}
-                />
+                <StatusBadge label={item.status} tone={item.tone} />
               </div>
-              <p className="mt-2 text-[11px] text-[#8B98A5]">{item.description}</p>
+              <p className="mt-2 text-[11px] text-[#8B98A5]">{item.detail}</p>
             </div>
             <p className="mt-3 border-t border-[#1F2833] pt-2 font-mono text-[10px] text-cyan-300">
-              {item.tier}
+              {item.meta}
             </p>
           </Panel>
         ))}
@@ -251,20 +313,20 @@ jobs:
       <div className="grid gap-4 lg:grid-cols-2">
         <Panel
           title="GitHub Actions Integration Snippet"
-          subtitle="Uses X-API-Key endpoint POST /api/v1/projects/{key}/assessments"
+          subtitle="Live workflow YAML generated from current project settings"
           actions={<FileBarChart2 className="h-4 w-4 text-[#A3E635]" />}
         >
           <CodeViewer title=".github/workflows/sentinelx.yml" code={ghSnippet} />
         </Panel>
 
         <Panel
-          title="CI/CD Security Gate & Assessment Scheduler Profile"
-          subtitle="Configure local CI gate thresholds and schedule profiles (approved targets only)"
+          title="CI Workflow Snippet Parameters (Client-Side Only)"
+          subtitle="Adjust threshold & cron values above without server-side persistence"
           actions={<CalendarClock className="h-4 w-4 text-cyan-400" />}
         >
           <div className="space-y-3 text-xs">
             <label className="block text-[#9FB0C0]">
-              Max Critical Findings Threshold Before Gate Failure
+              Max Critical Findings Threshold Parameter
               <input
                 type="number"
                 min={0}
@@ -274,31 +336,20 @@ jobs:
               />
             </label>
             <label className="block text-[#9FB0C0]">
-              Recurring Assessment Schedule Cadence
+              Workflow Cron Cadence
               <select
                 value={scheduleCadence}
                 onChange={(e) => setScheduleCadence(e.target.value)}
                 className="mt-1 w-full rounded border border-[#2B3746] bg-[#0A0D10] px-2.5 py-1.5 font-mono text-xs text-[#E6EDF3]"
               >
-                <option value="DAILY">DAILY (Authorized Targets Only)</option>
-                <option value="WEEKLY">WEEKLY (Authorized Targets Only)</option>
-                <option value="MONTHLY">MONTHLY (Authorized Targets Only)</option>
+                <option value="DAILY">DAILY ({`cron '0 2 * * *'`})</option>
+                <option value="WEEKLY">WEEKLY ({`cron '0 2 * * 1'`})</option>
+                <option value="MONTHLY">MONTHLY ({`cron '0 2 1 * *'`})</option>
               </select>
             </label>
-            <button
-              type="button"
-              disabled={authorizedCount === 0}
-              onClick={() =>
-                setScheduleStatus(
-                  `Draft profile staged locally (${scheduleCadence}, critical threshold=${maxCriticalAllowed}).`,
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded border border-[#A3E635]/40 bg-[#A3E635]/10 px-3 py-1.5 text-xs font-medium text-[#A3E635] disabled:opacity-40"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              Save Local Gate Draft ({authorizedCount} Authorized Targets Eligible)
-            </button>
-            {scheduleStatus && <p className="text-[11px] text-emerald-300">{scheduleStatus}</p>}
+            <p className="rounded border border-[#1F2833] bg-[#0A0D10] p-2.5 font-mono text-[11px] text-[#8B98A5]">
+              Note: Server-side recurring schedules are not persisted in this control plane. Export or commit the YAML workflow on the left into your CI repository ({authorizedCount} authorized target(s) eligible).
+            </p>
           </div>
         </Panel>
       </div>

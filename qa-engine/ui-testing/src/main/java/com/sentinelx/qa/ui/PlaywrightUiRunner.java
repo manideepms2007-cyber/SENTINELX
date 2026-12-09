@@ -6,13 +6,8 @@ import com.microsoft.playwright.BrowserType;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.Response;
-import com.microsoft.playwright.Route;
 import com.microsoft.playwright.Tracing;
 import com.microsoft.playwright.options.LoadState;
-import java.awt.Color;
-import java.awt.Font;
-import java.awt.Graphics2D;
-import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.ConnectException;
 import java.net.Inet6Address;
@@ -35,10 +30,10 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.imageio.ImageIO;
 
 /**
- * Executes scoped Playwright UI inspections with PNG screenshot capture and deterministic HTTP DOM fallback.
+ * Executes scoped Playwright browser UI inspections with authentic PNG screenshots, HAR, traces,
+ * and explicit HTTP-only HTML probe mode when browser capture is disabled.
  */
 public final class PlaywrightUiRunner {
 
@@ -82,17 +77,51 @@ public final class PlaywrightUiRunner {
         scopeValidator.accept(targetUrl);
         long startNanos = System.nanoTime();
         if (!config.enableBrowserCapture()) {
-            return runHttpDomFallback(
+            return runHttpHtmlProbe(
                     targetUrl,
                     screenshotOutputFile,
+                    journeySteps,
                     startNanos,
-                    "Browser capture disabled; executed HTTP/1.1 DOM inspection");
+                    "Browser capture disabled (enableBrowserCapture=false); executed HTTP HTML inspection only");
         }
         try {
             return runWithPlaywright(
                     targetUrl, screenshotOutputFile, traceOutputFile, journeySteps, startNanos);
         } catch (Exception ex) {
-            return runHttpDomFallback(targetUrl, screenshotOutputFile, startNanos, ex.getMessage());
+            long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            String detail = summarizeThrowable(ex);
+            String failureMsg = "Playwright browser execution failed: " + detail;
+            String savedLogPath = writeExecutionLog(
+                    screenshotOutputFile != null ? defaultArtifactPath(screenshotOutputFile, "-browser-log.json") : null,
+                    targetUrl,
+                    "PLAYWRIGHT_UNAVAILABLE",
+                    0,
+                    List.of(),
+                    List.of(failureMsg),
+                    List.of(),
+                    List.of("FAIL PLAYWRIGHT_LAUNCH -> " + detail));
+            return new UiProbeResult(
+                    targetUrl,
+                    "PLAYWRIGHT_UNAVAILABLE",
+                    "",
+                    0,
+                    durationMs,
+                    false,
+                    0,
+                    0,
+                    null,
+                    null,
+                    List.of(),
+                    failureMsg,
+                    null,
+                    UiFailureCategory.INFRA_FLAKE,
+                    List.of(),
+                    null,
+                    null,
+                    List.of(failureMsg),
+                    null,
+                    List.of("FAIL PLAYWRIGHT_LAUNCH -> " + detail),
+                    savedLogPath);
         }
     }
 
@@ -162,6 +191,7 @@ public final class PlaywrightUiRunner {
                         networkFailures.add("HTTP " + resp.status() + " " + resp.url());
                     }
                 });
+                List<String> blockedOutOfScope = new ArrayList<>();
                 page.route("**/*", route -> {
                     String reqUrl = route.request().url();
                     if (reqUrl.startsWith("http://") || reqUrl.startsWith("https://")) {
@@ -169,14 +199,8 @@ public final class PlaywrightUiRunner {
                             scopeValidator.accept(reqUrl);
                             route.resume();
                         } catch (RuntimeException ex) {
-                            String rtype = route.request().resourceType();
-                            if ("stylesheet".equals(rtype) || "font".equals(rtype) || "image".equals(rtype)) {
-                                // Fulfill benign static subresources locally with 204 so zero external packets leave host
-                                // and Chromium does not log spurious ERR_FAILED console noise.
-                                route.fulfill(new Route.FulfillOptions().setStatus(204).setBody(""));
-                            } else {
-                                route.abort();
-                            }
+                            blockedOutOfScope.add(route.request().resourceType() + ":" + reqUrl);
+                            route.abort("blockedbyclient");
                         }
                     } else {
                         route.resume();
@@ -211,8 +235,8 @@ public final class PlaywrightUiRunner {
                 List<String> viewportIssues = checkResponsiveViewports(page);
                 String title = page.title();
                 String html = page.content();
-                int interactiveCount = countInteractive(html);
-                AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyze(html, title, viewportIssues);
+                int interactiveCount = evaluateDomInteractiveCount(page, html);
+                AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyzeIfLoaded(html, title, viewportIssues);
                 String domDigest = SelfHealingLocatorSupport.computeDomDigest(html);
                 String ariaSummary = SelfHealingLocatorSupport.buildAriaSummary(html, title);
 
@@ -238,6 +262,7 @@ public final class PlaywrightUiRunner {
                         status,
                         consoleErrors,
                         networkFailures,
+                        blockedOutOfScope,
                         stepOutcomes);
 
                 long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
@@ -303,10 +328,17 @@ public final class PlaywrightUiRunner {
                 String action = step.action().trim().toUpperCase(Locale.ROOT);
                 switch (action) {
                     case "NAVIGATE" -> {
-                        scopeValidator.accept(step.value());
-                        Response r = page.navigate(step.value());
+                        if (step.value() == null || step.value().isBlank()) {
+                            stepOutcomes.add("FAIL NAVIGATE (empty target)");
+                            return "Missing target URL in NAVIGATE step";
+                        }
+                        String resolvedNavUrl = URI.create(baseUrl)
+                                .resolve(step.value().trim())
+                                .toString();
+                        scopeValidator.accept(resolvedNavUrl);
+                        Response r = page.navigate(resolvedNavUrl);
                         int code = r == null ? 0 : r.status();
-                        stepOutcomes.add("NAVIGATE " + step.value() + " -> HTTP " + code);
+                        stepOutcomes.add("NAVIGATE " + resolvedNavUrl + " -> HTTP " + code);
                         if (r != null && r.status() >= 400) {
                             return "Journey navigate returned HTTP " + r.status();
                         }
@@ -329,6 +361,11 @@ public final class PlaywrightUiRunner {
                             return "Missing selector during CLICK: " + step.selector();
                         }
                         page.click(resolved);
+                        try {
+                            page.waitForLoadState(LoadState.DOMCONTENTLOADED);
+                        } catch (RuntimeException ignored) {
+                            // Synchronous in-page clicks do not trigger full navigation.
+                        }
                         stepOutcomes.add("CLICK " + resolved + " -> OK");
                     }
                     case "WAIT_SELECTOR" -> {
@@ -351,6 +388,11 @@ public final class PlaywrightUiRunner {
                             return "Missing submit selector: " + sel;
                         }
                         page.click(resolved);
+                        try {
+                            page.waitForLoadState(LoadState.DOMCONTENTLOADED);
+                        } catch (RuntimeException ignored) {
+                            // Synchronous form handlers may stay on same document.
+                        }
                         stepOutcomes.add("SUBMIT " + resolved + " -> OK");
                     }
                     case "ASSERT_TEXT" -> {
@@ -431,57 +473,62 @@ public final class PlaywrightUiRunner {
         return Boolean.TRUE.equals(result);
     }
 
-    private UiProbeResult runHttpDomFallback(
+    private UiProbeResult runHttpHtmlProbe(
             String targetUrl,
             Path screenshotOutputFile,
+            List<UiJourneyStep> journeySteps,
             long startNanos,
-            String playwrightNote) {
+            String note) {
         try {
             HttpResponse<byte[]> response = sendWithDualStackFallback(URI.create(targetUrl));
             int status = response.statusCode();
             String html = new String(response.body(), StandardCharsets.UTF_8);
             String title = extractTitle(html);
             int interactiveCount = countInteractive(html);
-            AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyze(html, title);
+            AccessibilityAuditResult a11y = AccessibilityAnalyzer.analyzeIfLoaded(html, title, List.of());
 
-            String savedPath = null;
-            if (screenshotOutputFile != null) {
-                savedPath = writeDiagnosticScreenshot(
-                        screenshotOutputFile,
-                        targetUrl,
-                        title,
-                        status,
-                        a11y.score(),
-                        playwrightNote);
+            List<String> stepOutcomes = new ArrayList<>();
+            stepOutcomes.add("HTTP_GET " + targetUrl + " -> HTTP " + status + " (" + truncate(note, 120) + ")");
+            boolean journeyRequested = journeySteps != null && !journeySteps.isEmpty();
+            if (journeyRequested) {
+                stepOutcomes.add("SKIP_JOURNEY browser capture disabled; "
+                        + journeySteps.size() + " interactive step(s) were not executed");
             }
 
             String savedLogPath = screenshotOutputFile != null
                     ? writeExecutionLog(
                             defaultArtifactPath(screenshotOutputFile, "-browser-log.json"),
                             targetUrl,
-                            "HTTP_DOM_FALLBACK",
+                            "HTTP_HTML_ONLY",
                             status,
                             List.of(),
                             List.of(),
-                            List.of("HTTP_GET " + targetUrl + " -> HTTP " + status + " (" + truncate(playwrightNote, 120) + ")"))
+                            List.of(),
+                            stepOutcomes)
                     : null;
 
             long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            boolean passed = status >= 200 && status < 400;
-            String failure = passed ? null : "Target returned HTTP " + status;
+            boolean httpOk = status >= 200 && status < 400;
+            boolean passed = httpOk && !journeyRequested;
+            String failure = !httpOk
+                    ? "Target returned HTTP " + status
+                    : (journeyRequested
+                            ? "Browser capture disabled (enableBrowserCapture=false); "
+                                    + journeySteps.size() + " journey step(s) could not run"
+                            : null);
             String domDigest = SelfHealingLocatorSupport.computeDomDigest(html);
             String ariaSummary = SelfHealingLocatorSupport.buildAriaSummary(html, title);
             String failureCategory = UiFailureCategory.classify(passed, status, List.of(), failure, List.of());
             return new UiProbeResult(
                     targetUrl,
-                    "HTTP_DOM_FALLBACK",
+                    "HTTP_HTML_ONLY",
                     title,
                     status,
                     durationMs,
                     passed,
                     interactiveCount,
                     0,
-                    savedPath,
+                    null,
                     a11y,
                     List.of(),
                     failure,
@@ -492,23 +539,17 @@ public final class PlaywrightUiRunner {
                     ariaSummary,
                     List.of(),
                     null,
-                    List.of("HTTP_GET " + targetUrl + " -> HTTP " + status),
+                    List.copyOf(stepOutcomes),
                     savedLogPath);
         } catch (IOException | InterruptedException ex) {
             if (ex instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
             }
             long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-            String detail = ex.getMessage();
-            if (detail == null || detail.isBlank()) {
-                detail = ex.getCause() != null && ex.getCause().getMessage() != null
-                        ? ex.getClass().getSimpleName() + ": " + ex.getCause().getMessage()
-                        : ex.getClass().getSimpleName();
-            }
-            String failureMsg = "UI inspection failed: " + detail;
+            String failureMsg = "UI HTTP inspection failed: " + summarizeThrowable(ex);
             return new UiProbeResult(
                     targetUrl,
-                    "HTTP_DOM_FALLBACK",
+                    "HTTP_HTML_ONLY",
                     "",
                     0,
                     durationMs,
@@ -516,15 +557,40 @@ public final class PlaywrightUiRunner {
                     0,
                     0,
                     null,
-                    AccessibilityAnalyzer.analyze("", null),
+                    null,
                     List.of(),
                     failureMsg,
                     null,
-                    UiFailureCategory.classify(false, 0, List.of(), failureMsg, List.of()),
+                    UiFailureCategory.INFRA_FLAKE,
                     List.of(),
                     null,
                     null);
         }
+    }
+
+    private static int evaluateDomInteractiveCount(Page page, String htmlFallback) {
+        try {
+            Object raw = page.evaluate(
+                    "() => document.querySelectorAll('a,button,input,select,textarea').length");
+            if (raw instanceof Number n) {
+                return n.intValue();
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to counting HTML markup controls if DOM evaluation detaches.
+        }
+        return countInteractive(htmlFallback);
+    }
+
+    private static String summarizeThrowable(Throwable ex) {
+        String detail = ex.getMessage();
+        if (detail == null || detail.isBlank()) {
+            return ex.getCause() != null && ex.getCause().getMessage() != null
+                    ? ex.getClass().getSimpleName() + ": " + ex.getCause().getMessage()
+                    : ex.getClass().getSimpleName();
+        }
+        int nl = detail.indexOf('\n');
+        String single = nl > 0 ? detail.substring(0, nl) : detail;
+        return single.length() > 220 ? single.substring(0, 220) : single;
     }
 
     private static String resolvePlaywrightSelector(
@@ -662,6 +728,7 @@ public final class PlaywrightUiRunner {
             int status,
             List<String> consoleErrors,
             List<String> networkFailures,
+            List<String> blockedOutOfScope,
             List<String> stepOutcomes) {
         if (outputFile == null) {
             return null;
@@ -675,6 +742,7 @@ public final class PlaywrightUiRunner {
             sb.append("  \"httpStatus\": ").append(status).append(",\n");
             sb.append("  \"consoleErrors\": ").append(jsonStringArray(consoleErrors)).append(",\n");
             sb.append("  \"networkFailures\": ").append(jsonStringArray(networkFailures)).append(",\n");
+            sb.append("  \"blockedOutOfScopeRequests\": ").append(jsonStringArray(blockedOutOfScope)).append(",\n");
             sb.append("  \"stepOutcomes\": ").append(jsonStringArray(stepOutcomes)).append("\n");
             sb.append("}\n");
             Files.writeString(outputFile, sb.toString(), StandardCharsets.UTF_8);
@@ -716,40 +784,9 @@ public final class PlaywrightUiRunner {
         }
     }
 
-    private static String writeDiagnosticScreenshot(
-            Path outputFile,
-            String targetUrl,
-            String title,
-            int status,
-            int a11yScore,
-            String note) {
-        try {
-            ensureParentDirectory(outputFile);
-            BufferedImage img = new BufferedImage(960, 420, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = img.createGraphics();
-            g.setColor(new Color(10, 13, 16));
-            g.fillRect(0, 0, 960, 420);
-            g.setColor(new Color(163, 230, 53));
-            g.setFont(new Font("Monospaced", Font.BOLD, 20));
-            g.drawString("SENTINELX QA AUTOMATION ENGINE // DOM SNAPSHOT", 32, 48);
-            g.setColor(new Color(226, 232, 240));
-            g.setFont(new Font("Monospaced", Font.PLAIN, 15));
-            g.drawString("TARGET : " + targetUrl, 32, 102);
-            g.drawString("TITLE  : " + (title.isBlank() ? "(untitled)" : title), 32, 134);
-            g.drawString("HTTP   : " + status + "   |   A11Y SCORE: " + a11yScore + "/100", 32, 166);
-            g.setColor(new Color(139, 152, 165));
-            g.drawString("NOTE   : " + truncate(note, 78), 32, 214);
-            g.dispose();
-            ImageIO.write(img, "png", outputFile.toFile());
-            return outputFile.toString();
-        } catch (IOException ex) {
-            return null;
-        }
-    }
-
     private static String truncate(String value, int maxLen) {
         if (value == null || value.isBlank()) {
-            return "Headless DOM fallback capture";
+            return "HTTP HTML inspection";
         }
         return value.length() <= maxLen ? value : value.substring(0, maxLen) + "...";
     }

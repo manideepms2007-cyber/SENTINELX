@@ -129,6 +129,13 @@ class OpenApiAndMutationTest {
             assertEquals(100.0, report.mutationKillRatePercent());
             assertFalse(report.sampleCurlCommands().isEmpty());
             assertTrue(report.toJson().contains("mutationOutcomes"));
+
+            // Unexposed OpenAPI spec returns passed=false and 0.0% mutation kill rate (never 100%)
+            ApiContractMutationReport unexposed = runner.validateOpenApiContractAndMutations(
+                    baseUrl, "/nonexistent-openapi.json", true);
+            assertFalse(unexposed.passed());
+            assertEquals(0, unexposed.mutationsExecuted());
+            assertEquals(0.0, unexposed.mutationKillRatePercent());
         } finally {
             server.stop(0);
         }

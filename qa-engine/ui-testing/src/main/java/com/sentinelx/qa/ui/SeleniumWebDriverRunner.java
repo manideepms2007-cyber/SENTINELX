@@ -20,6 +20,10 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import java.util.logging.Level;
+import org.openqa.selenium.logging.LogEntries;
+import org.openqa.selenium.logging.LogEntry;
+import org.openqa.selenium.logging.LogType;
 
 /**
  * Selenium WebDriver runner supporting Chrome/Edge compatibility execution and multi-step UI journeys.
@@ -71,9 +75,10 @@ public class SeleniumWebDriverRunner {
             collectBrowserErrors(driver, consoleErrors);
             String title = driver.getTitle() == null ? "" : driver.getTitle();
             String html = driver.getPageSource() == null ? "" : driver.getPageSource();
+            int observedHttpStatus = readObservedHttpStatus(driver);
             int interactiveCount = driver.findElements(
                     By.cssSelector("a, button, input, form, select, textarea")).size();
-            AccessibilityAuditResult audit = AccessibilityAnalyzer.analyze(html, title);
+            AccessibilityAuditResult audit = AccessibilityAnalyzer.analyzeIfLoaded(html, title, List.of());
             String domDigest = SelfHealingLocatorSupport.computeDomDigest(html);
             String ariaSummary = SelfHealingLocatorSupport.buildAriaSummary(html, title);
             String savedScreenshot = captureScreenshot(driver);
@@ -81,15 +86,19 @@ public class SeleniumWebDriverRunner {
             long durationMs = (System.nanoTime() - start) / 1_000_000L;
             String effectiveFailure = stepFailure != null
                     ? stepFailure
-                    : (consoleErrors.isEmpty() ? null : "Selenium browser JS error: " + consoleErrors.getFirst());
+                    : (observedHttpStatus >= 400
+                            ? "Selenium navigation returned HTTP " + observedHttpStatus
+                            : (consoleErrors.isEmpty()
+                                    ? null
+                                    : "Selenium browser JS error: " + consoleErrors.getFirst()));
             boolean passed = effectiveFailure == null;
             String failureCategory = UiFailureCategory.classify(
-                    passed, 200, consoleErrors, effectiveFailure, healedLocators);
+                    passed, observedHttpStatus, consoleErrors, effectiveFailure, healedLocators);
             return new UiProbeResult(
                     targetUrl,
                     engineLabel,
                     title,
-                    200,
+                    observedHttpStatus,
                     durationMs,
                     passed,
                     interactiveCount,
@@ -232,7 +241,40 @@ public class SeleniumWebDriverRunner {
         return null;
     }
 
+    private static int readObservedHttpStatus(WebDriver driver) {
+        if (!(driver instanceof JavascriptExecutor js)) {
+            return 0;
+        }
+        try {
+            Object raw = js.executeScript(
+                    "var nav = performance && performance.getEntriesByType"
+                            + " ? performance.getEntriesByType('navigation') : [];"
+                            + "return nav && nav.length && typeof nav[0].responseStatus === 'number'"
+                            + " ? nav[0].responseStatus : 0;");
+            return raw instanceof Number n ? n.intValue() : 0;
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
+    }
+
     private static void collectBrowserErrors(WebDriver driver, List<String> consoleErrors) {
+        try {
+            WebDriver.Options opts = driver.manage();
+            if (opts != null && opts.logs() != null) {
+                LogEntries entries = opts.logs().get(LogType.BROWSER);
+                if (entries != null) {
+                    for (LogEntry entry : entries) {
+                        if (entry != null && entry.getLevel() != null
+                                && entry.getLevel().intValue() >= Level.SEVERE.intValue()
+                                && entry.getMessage() != null && !entry.getMessage().isBlank()) {
+                            consoleErrors.add(entry.getMessage());
+                        }
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Mocked WebDriver proxies or drivers without LogType.BROWSER skip log capture.
+        }
         if (!(driver instanceof JavascriptExecutor js)) {
             return;
         }

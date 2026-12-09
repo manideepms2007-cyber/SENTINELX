@@ -86,16 +86,25 @@ export function TargetsView({
   const [newAgentKey, setNewAgentKey] = useState('');
   const [createdAgentBanner, setCreatedAgentBanner] = useState<{ agentKey: string; token: string } | null>(null);
   const [sandboxPolicy, setSandboxPolicy] = useState<SandboxPolicySummary | null>(null);
+  const [sandboxPolicyError, setSandboxPolicyError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     sentinelApi
       .getSandboxPolicy()
       .then((policy) => {
-        if (active) setSandboxPolicy(policy);
+        if (active) {
+          setSandboxPolicy(policy);
+          setSandboxPolicyError(null);
+        }
       })
-      .catch(() => {
-        // Policy panel tolerates unit test mocks without sandbox-policy stub.
+      .catch((err) => {
+        if (active) {
+          setSandboxPolicy(null);
+          setSandboxPolicyError(
+            err instanceof ApiClientError ? `[${err.errorCode}] ${err.message}` : 'Worker sandbox policy unavailable',
+          );
+        }
       });
     if (!selectedOrgSlug) {
       return () => {
@@ -107,13 +116,18 @@ export function TargetsView({
       .then((list) => {
         if (active) setAgents(list);
       })
-      .catch(() => {
-        if (active) setAgents([]);
+      .catch((err) => {
+        if (active) {
+          setAgents([]);
+          if (err instanceof ApiClientError && err.status !== 403 && err.status !== 404) {
+            onError(`[${err.errorCode}] ${err.message}`);
+          }
+        }
       });
     return () => {
       active = false;
     };
-  }, [selectedOrgSlug, token]);
+  }, [onError, selectedOrgSlug, token]);
 
   const filteredAssets = assets.filter((asset) => {
     if (filterAuth === 'AUTHORIZED' && !asset.authorized) return false;
@@ -1066,31 +1080,42 @@ export function TargetsView({
         >
           <div className="space-y-2.5 text-xs text-[#9FB0C0]">
             <div className="flex flex-wrap gap-1.5">
-              {sandboxPolicy?.docker_daemon_available !== undefined && (
+              {!sandboxPolicy ? (
                 <StatusBadge
-                  label={sandboxPolicy.docker_daemon_available ? 'DOCKER SANDBOX READY' : 'SUBPROCESS FALLBACK READY'}
-                  tone={sandboxPolicy.docker_daemon_available ? 'lime' : 'amber'}
+                  label="SANDBOX POLICY UNAVAILABLE"
+                  tone="amber"
                 />
+              ) : sandboxPolicy.effective_sandbox_ready ? (
+                <StatusBadge label="DOCKER SANDBOX READY" tone="lime" />
+              ) : sandboxPolicy.docker_daemon_available ? (
+                <StatusBadge label="DOCKER UP · WORKER IMAGE NOT BUILT" tone="amber" />
+              ) : (
+                <StatusBadge label="DOCKER UNAVAILABLE · HOST PROCESS ONLY" tone="red" />
               )}
-              {(sandboxPolicy?.enforcement ?? [
-                'NON_ROOT_UID_10001',
-                'CAP_DROP_ALL',
-                'NO_NEW_PRIVILEGES',
-                'READ_ONLY_ROOT',
-                'NO_DOCKER_SOCKET',
-                'WHITEBOX_NETWORK_NONE',
-              ]).map((rule) => (
+              {(sandboxPolicy?.enforcement ?? []).map((rule) => (
                 <StatusBadge key={rule} label={rule} tone="green" />
               ))}
+              {sandboxPolicy &&
+                sandboxPolicy.enforcement.length === 0 &&
+                (sandboxPolicy.configured_policy_controls ?? []).map((ctrl) => (
+                  <StatusBadge key={ctrl} label={`${ctrl} (INACTIVE WITHOUT IMAGE)`} tone="neutral" />
+                ))}
             </div>
-            <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px] text-[#CBD5E1]">
-              <p className="mb-1 flex items-center gap-1.5 text-[#A3E635]">
-                <Terminal className="h-3.5 w-3.5" /> Ephemeral QA &amp; Security Worker Invocation
-              </p>
-              <code>
-                docker run --rm --init --user 10001:10001 --cap-drop ALL --security-opt no-new-privileges:true --read-only --pids-limit 256 --network sentinelx-lab-net sentinelx/qa-runner:latest
-              </code>
-            </div>
+            {sandboxPolicyError && (
+              <p className="font-mono text-[11px] text-amber-300">{sandboxPolicyError}</p>
+            )}
+            {sandboxPolicy?.dockerfiles && sandboxPolicy.dockerfiles.length > 0 && (
+              <div className="rounded border border-[#1F2833] bg-[#0A0D10] p-3 font-mono text-[11px] text-[#CBD5E1]">
+                <p className="mb-1 flex items-center gap-1.5 text-[#A3E635]">
+                  <Terminal className="h-3.5 w-3.5" /> Worker Sandbox Definitions ({sandboxPolicy.dockerfiles.join(', ')})
+                </p>
+                <code>
+                  {sandboxPolicy.effective_sandbox_ready
+                    ? 'Ephemeral Docker isolation active when executionTarget=EPHEMERAL_CONTAINER.'
+                    : 'Build worker image from sandbox Dockerfiles before requesting EPHEMERAL_CONTAINER isolation.'}
+                </code>
+              </div>
+            )}
           </div>
         </Panel>
       </div>

@@ -122,6 +122,7 @@ public final class AiAssistantDtos {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record AiFixCodeResponse(
             String engine,
+            Boolean evaluated,
             String language,
             @JsonAlias("file_path") String filePath,
             @JsonAlias("error_line_number") int errorLineNumber,
@@ -151,6 +152,7 @@ public final class AiAssistantDtos {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record AiOptimizeCodeResponse(
             String engine,
+            Boolean evaluated,
             String language,
             @JsonAlias("optimizations_count") int optimizationsCount,
             @JsonAlias("estimated_complexity_before") String estimatedComplexityBefore,
@@ -197,7 +199,7 @@ public final class AiAssistantDtos {
             @JsonAlias("project_key") String projectKey,
             String engine,
             @JsonAlias("primary_category") String primaryCategory,
-            @JsonAlias("faithfulness_score") double faithfulnessScore,
+            @JsonAlias("faithfulness_score") Double faithfulnessScore,
             @JsonAlias("observed_facts_count") int observedFactsCount,
             @JsonAlias("inferred_count") int inferredCount,
             @JsonAlias("hypotheses_count") int hypothesesCount,
@@ -272,6 +274,9 @@ public final class AiAssistantDtos {
             @JsonAlias("project_key") String projectKey,
             String intent,
             String mode,
+            @JsonAlias("llm_evaluated") Boolean llmEvaluated,
+            @JsonAlias("provider_status") String providerStatus,
+            @JsonAlias("provider_errors") Map<String, String> providerErrors,
             String reply,
             @JsonAlias("referenced_ids") List<String> referencedIds,
             @JsonAlias("code_fix") AiFixCodeResponse codeFix,

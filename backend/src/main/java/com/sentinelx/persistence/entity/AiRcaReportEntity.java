@@ -44,9 +44,8 @@ public class AiRcaReportEntity {
     @Column(name = "primary_category", nullable = false, length = 40)
     private String primaryCategory;
 
-    @NotNull
-    @Column(name = "faithfulness_score", nullable = false, precision = 4, scale = 3)
-    private BigDecimal faithfulnessScore = BigDecimal.ONE;
+    @Column(name = "faithfulness_score", precision = 4, scale = 3)
+    private BigDecimal faithfulnessScore;
 
     @Column(name = "observed_facts_count", nullable = false)
     private int observedFactsCount;

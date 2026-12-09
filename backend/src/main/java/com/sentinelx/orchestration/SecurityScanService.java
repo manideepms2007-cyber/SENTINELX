@@ -479,7 +479,7 @@ public class SecurityScanService {
 
         redisStateService.setAssessmentState(
                 snapshot.assessmentKey(),
-                "COMPLETED",
+                result.assessment().status(),
                 snapshot.mode(),
                 snapshot.categories().size(),
                 snapshot.projectKey());
@@ -621,7 +621,12 @@ public class SecurityScanService {
             String profile,
             ScannerRunOutput run) {
         try {
-            Map<String, Object> rawPayload = run.rawPayload() != null ? run.rawPayload() : Map.of("results", List.of());
+            Map<String, Object> rawPayload = run.rawPayload();
+            if (rawPayload == null) {
+                log.warn("Skipped MongoDB evidence persistence for scan {} ({}): worker omitted raw_payload",
+                        scan.getId(), scan.getScannerName());
+                return null;
+            }
             String sha256 = (run.payloadSha256() != null && SHA256_HEX.matcher(run.payloadSha256()).matches())
                     ? run.payloadSha256().toLowerCase(Locale.ROOT)
                     : sha256Hex(rawPayload.toString());

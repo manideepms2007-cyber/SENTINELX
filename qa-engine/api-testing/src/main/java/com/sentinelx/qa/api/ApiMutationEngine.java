@@ -137,9 +137,10 @@ public final class ApiMutationEngine {
                                     mutationsKilled++;
                                     mutationOutcomes.add("KILLED [HTTP " + sc + "] BVA GET " + bvaUri);
                                 } else {
-                                    mutationsKilled++;
                                     mutationOutcomes.add("TOLERATED [HTTP " + sc + "] BVA GET " + bvaUri);
                                 }
+                            } else {
+                                mutationOutcomes.add("ERROR [NETWORK_FAILURE] BVA GET " + bvaUri);
                             }
                         }
                     }
@@ -153,14 +154,25 @@ public final class ApiMutationEngine {
                         if (methodConfResp != null) {
                             mutationsExecuted++;
                             int sc = methodConfResp.statusCode();
+                            boolean postDocumented = spec.operations().stream()
+                                    .anyMatch(other -> other.path().equals(op.path()) && "POST".equals(other.method()));
                             if (sc >= 500) {
                                 unhandled5xx++;
                                 mutationsSurvived++;
                                 mutationOutcomes.add("SURVIVED [HTTP " + sc + "] METHOD_CONFUSION POST " + op.path());
-                            } else {
+                            } else if (sc >= 400 && sc < 500) {
                                 mutationsKilled++;
                                 mutationOutcomes.add("KILLED [HTTP " + sc + "] METHOD_CONFUSION POST " + op.path());
+                            } else if (!postDocumented) {
+                                mutationsSurvived++;
+                                mutationOutcomes.add(
+                                        "SURVIVED [HTTP " + sc + " accepted undocumented POST] METHOD_CONFUSION "
+                                                + op.path());
+                            } else {
+                                mutationOutcomes.add("TOLERATED [HTTP " + sc + "] POST " + op.path());
                             }
+                        } else {
+                            mutationOutcomes.add("ERROR [NETWORK_FAILURE] METHOD_CONFUSION POST " + op.path());
                         }
                     }
                 } else if (("POST".equals(op.method()) || "PUT".equals(op.method()) || "PATCH".equals(op.method()))
@@ -206,7 +218,11 @@ public final class ApiMutationEngine {
         }
 
         long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        boolean passed = violations.isEmpty() && unhandled5xx == 0 && mutationsSurvived == 0;
+        boolean passed = !spec.operations().isEmpty()
+                && violations.isEmpty()
+                && unhandled5xx == 0
+                && mutationsSurvived == 0
+                && (!runMutations || mutationsExecuted > 0);
         String summary = String.format(
                 Locale.ROOT,
                 "Validated %d/%d OpenAPI endpoints (%d schema violations); %d safe mutations (%d killed, %d survived)",

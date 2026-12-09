@@ -51,10 +51,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -89,6 +95,7 @@ public class ExecutionManagerService {
     private final QaProbeExecutor probeExecutor;
     private final EvidenceCollectorService evidenceCollectorService;
     private final TransactionTemplate transactionTemplate;
+    private final ObjectProvider<SecurityEngineClient> securityEngineClientProvider;
     private final ExecutorService asyncExecutor = Executors.newFixedThreadPool(4);
     private final SecureRandom secureRandom = new SecureRandom();
 
@@ -110,6 +117,47 @@ public class ExecutionManagerService {
             QaProbeExecutor probeExecutor,
             EvidenceCollectorService evidenceCollectorService,
             TransactionTemplate transactionTemplate) {
+        this(
+                executionJobRepository,
+                assessmentRepository,
+                projectRepository,
+                assetRepository,
+                runnerAgentRepository,
+                testCaseRepository,
+                testExecutionRepository,
+                bugReportRepository,
+                userRepository,
+                tenantAccessService,
+                targetScopeService,
+                jwtTokenService,
+                auditService,
+                redisStateService,
+                probeExecutor,
+                evidenceCollectorService,
+                transactionTemplate,
+                null);
+    }
+
+    @Autowired
+    public ExecutionManagerService(
+            ExecutionJobRepository executionJobRepository,
+            AssessmentRepository assessmentRepository,
+            ProjectRepository projectRepository,
+            AssetRepository assetRepository,
+            RunnerAgentRepository runnerAgentRepository,
+            TestCaseRepository testCaseRepository,
+            TestExecutionRepository testExecutionRepository,
+            BugReportRepository bugReportRepository,
+            UserRepository userRepository,
+            TenantAccessService tenantAccessService,
+            TargetScopeService targetScopeService,
+            JwtTokenService jwtTokenService,
+            AuditService auditService,
+            RedisStateService redisStateService,
+            QaProbeExecutor probeExecutor,
+            EvidenceCollectorService evidenceCollectorService,
+            TransactionTemplate transactionTemplate,
+            ObjectProvider<SecurityEngineClient> securityEngineClientProvider) {
         this.executionJobRepository = executionJobRepository;
         this.assessmentRepository = assessmentRepository;
         this.projectRepository = projectRepository;
@@ -127,6 +175,7 @@ public class ExecutionManagerService {
         this.probeExecutor = probeExecutor;
         this.evidenceCollectorService = evidenceCollectorService;
         this.transactionTemplate = transactionTemplate;
+        this.securityEngineClientProvider = securityEngineClientProvider;
     }
 
     @PreDestroy
@@ -200,7 +249,8 @@ public class ExecutionManagerService {
             job.setPriority(priority);
             job.setTimeoutSeconds(timeoutSec);
             job.setMaxRetries(maxRetries);
-            job.setSandboxPolicyJson(buildSandboxPolicyMap(jobType, timeoutSec, assessment.getMode()));
+            job.setSandboxPolicyJson(
+                    buildSandboxPolicyMap(targetMode, jobType, timeoutSec, assessment.getMode()));
             job.setRequestPayloadJson(buildRequestPayload(request));
             job.setCreatedByUsername(principal.getUsername());
             ExecutionJobEntity saved = executionJobRepository.saveAndFlush(job);
@@ -258,7 +308,8 @@ public class ExecutionManagerService {
         job.setMaxRetries(0);
         job.setTimeoutSeconds(120);
         job.setStartedAt(Instant.now());
-        job.setSandboxPolicyJson(buildSandboxPolicyMap(job.getJobType(), 120, assessment.getMode()));
+        job.setSandboxPolicyJson(
+                buildSandboxPolicyMap("CONTROL_PLANE_SANDBOX", job.getJobType(), 120, assessment.getMode()));
         job.setRequestPayloadJson(requestPayload == null ? Map.of() : requestPayload);
         job.setCreatedByUsername(username);
         ExecutionJobEntity saved = executionJobRepository.saveAndFlush(job);
@@ -555,40 +606,91 @@ public class ExecutionManagerService {
                         asm.getMode(),
                         asm.getAsset().getBaseUrlOrHost(),
                         Set.copyOf(asm.getCategoriesJson()),
-                        job.getRequestPayloadJson());
+                        job.getRequestPayloadJson(),
+                        job.getJobType(),
+                        job.getExecutionTarget(),
+                        Math.max(10, job.getTimeoutSeconds()));
             });
             if (plan == null) {
                 return;
             }
-            safeSetJobRedis(jobKey, "QA_ASYNC", "RUNNING", "Running inside isolated sandbox");
+            if ("EPHEMERAL_CONTAINER".equals(plan.executionTarget())) {
+                SecurityEngineClient client = securityEngineClientProvider != null
+                        ? securityEngineClientProvider.getIfAvailable()
+                        : null;
+                if (client == null) {
+                    completeInlineJob(
+                            jobKey,
+                            true,
+                            "Container isolation required (EPHEMERAL_CONTAINER) but SecurityEngineClient is unavailable",
+                            Map.of("error", "SecurityEngineClient unavailable"));
+                    return;
+                }
+                client.executeSandboxProbe(
+                        true,
+                        "SANDBOX_SELF_CHECK",
+                        plan.targetUrl(),
+                        plan.targetUrl() != null ? List.of(plan.targetUrl()) : List.of(),
+                        Math.min(plan.timeoutSeconds(), 180));
+                safeSetJobRedis(jobKey, "QA_ASYNC", "RUNNING", "Running with verified container sandbox");
+            } else {
+                safeSetJobRedis(
+                        jobKey,
+                        "QA_ASYNC",
+                        "RUNNING",
+                        "Executing scope-guarded control-plane QA probes (in-process)");
+            }
 
             Map<String, Object> req = plan.payload();
             long p95Budget = req.get("p95BudgetMs") instanceof Number n ? n.longValue() : 2000L;
             boolean shot = !Boolean.FALSE.equals(req.get("captureScreenshot"));
-            boolean browser = Boolean.TRUE.equals(req.get("enableBrowserCapture"));
-            boolean trace = Boolean.TRUE.equals(req.get("captureTrace"));
-            boolean multi = !Boolean.FALSE.equals(req.get("executeMultiStepJourney"));
+            boolean needsUiBrowser = plan.categories().stream().anyMatch(cat -> Set.of(
+                    "FUNCTIONAL_QA",
+                    "UI_TESTING",
+                    "ACCESSIBILITY_TESTING",
+                    "COMPATIBILITY_TESTING").contains(cat));
+            boolean browser = req.get("enableBrowserCapture") instanceof Boolean b
+                    ? b
+                    : needsUiBrowser;
+            boolean trace = req.get("captureTrace") instanceof Boolean t
+                    ? t
+                    : (browser && shot);
+            boolean multi = req.get("executeMultiStepJourney") instanceof Boolean m
+                    ? m
+                    : browser;
             String uiEngine = req.get("uiEngine") instanceof String s ? s : "PLAYWRIGHT";
             String openApiUrl = req.get("openApiSpecUrl") instanceof String s ? s : null;
             boolean runMut = Boolean.TRUE.equals(req.get("runApiMutations"));
             List<JourneyStepPayload> steps = extractJourneySteps(req.get("journeySteps"));
 
-            ProbeBatchOutcome outcome = probeExecutor.executeProbes(
-                    plan.assessmentKey(),
-                    plan.mode(),
-                    plan.targetUrl(),
-                    plan.categories(),
-                    p95Budget,
-                    shot,
-                    browser,
-                    null,
-                    trace,
-                    multi,
-                    Map.of(),
-                    uiEngine,
-                    steps,
-                    openApiUrl,
-                    runMut);
+            CompletableFuture<ProbeBatchOutcome> future = CompletableFuture.supplyAsync(() ->
+                    probeExecutor.executeProbes(
+                            plan.assessmentKey(),
+                            plan.mode(),
+                            plan.targetUrl(),
+                            plan.categories(),
+                            p95Budget,
+                            shot,
+                            browser,
+                            null,
+                            trace,
+                            multi,
+                            Map.of(),
+                            uiEngine,
+                            steps,
+                            openApiUrl,
+                            runMut));
+            ProbeBatchOutcome outcome;
+            try {
+                outcome = future.get(plan.timeoutSeconds(), TimeUnit.SECONDS);
+            } catch (TimeoutException timeoutEx) {
+                future.cancel(true);
+                markJobTimedOut(jobKey, "Execution timed out after " + plan.timeoutSeconds() + "s");
+                return;
+            } catch (ExecutionException execEx) {
+                Throwable cause = execEx.getCause() != null ? execEx.getCause() : execEx;
+                throw new IllegalStateException(cause.getMessage(), cause);
+            }
 
             transactionTemplate.executeWithoutResult(status -> {
                 ExecutionJobEntity job = executionJobRepository.findByJobKey(jobKey).orElse(null);
@@ -664,13 +766,16 @@ public class ExecutionManagerService {
 
                 job.setStatus("COMPLETED");
                 job.setCompletedAt(Instant.now());
-                job.setResultSummaryJson(Map.of(
-                        "passedCount", outcome.passedCount(),
-                        "failedCount", outcome.failedCount(),
-                        "skippedCount", outcome.skippedCount(),
-                        "durationMs", outcome.totalDurationMs(),
-                        "p95LatencyMs", outcome.p95LatencyMs(),
-                        "accessibilityScore", outcome.accessibilityScore()));
+                Map<String, Object> resultMap = new LinkedHashMap<>();
+                resultMap.put("passedCount", outcome.passedCount());
+                resultMap.put("failedCount", outcome.failedCount());
+                resultMap.put("skippedCount", outcome.skippedCount());
+                resultMap.put("durationMs", outcome.totalDurationMs());
+                resultMap.put("p95LatencyMs", outcome.p95LatencyMs());
+                if (outcome.accessibilityScore() != null) {
+                    resultMap.put("accessibilityScore", outcome.accessibilityScore());
+                }
+                job.setResultSummaryJson(resultMap);
                 executionJobRepository.saveAndFlush(job);
                 auditService.record(
                         null,
@@ -738,9 +843,35 @@ public class ExecutionManagerService {
         }
     }
 
-    private static Map<String, Object> buildSandboxPolicyMap(String jobType, int timeoutSec, String mode) {
+    private void markJobTimedOut(String jobKey, String reason) {
+        transactionTemplate.executeWithoutResult(status -> executionJobRepository.findByJobKey(jobKey)
+                .ifPresent(job -> {
+                    job.setStatus("TIMED_OUT");
+                    job.setFailureReason(reason);
+                    job.setCompletedAt(Instant.now());
+                    job.setResultSummaryJson(Map.of("error", reason));
+                    executionJobRepository.saveAndFlush(job);
+                }));
+        safeSetJobRedis(jobKey, "QA_ASYNC", "TIMED_OUT", reason);
+    }
+
+    private static Map<String, Object> buildSandboxPolicyMap(
+            String executionTarget, String jobType, int timeoutSec, String mode) {
+        if ("CONTROL_PLANE_SANDBOX".equals(executionTarget)) {
+            return Map.ofEntries(
+                    Map.entry("isolationType", "CONTROL_PLANE_JVM_SCOPE_GUARDED"),
+                    Map.entry("containerIsolated", false),
+                    Map.entry("hostProcess", true),
+                    Map.entry("requireDocker", false),
+                    Map.entry("networkMode", "BLACK_BOX".equalsIgnoreCase(mode) ? "scoped-http" : "repository"),
+                    Map.entry("timeoutSeconds", timeoutSec),
+                    Map.entry("jobType", jobType));
+        }
         String network = "WHITE_BOX".equalsIgnoreCase(mode) ? "none" : "sentinelx-lab-net";
         return Map.ofEntries(
+                Map.entry("isolationType", executionTarget),
+                Map.entry("containerIsolated", true),
+                Map.entry("requireDocker", "EPHEMERAL_CONTAINER".equals(executionTarget)),
                 Map.entry("user", "10001:10001"),
                 Map.entry("capDrop", List.of("ALL")),
                 Map.entry("readOnlyRoot", true),
@@ -850,7 +981,9 @@ public class ExecutionManagerService {
         if (Set.of("CONTROL_PLANE_SANDBOX", "EPHEMERAL_CONTAINER", "SELF_HOSTED_AGENT").contains(norm)) {
             return norm;
         }
-        return "CONTROL_PLANE_SANDBOX";
+        throw new IllegalArgumentException(
+                "Unsupported executionTarget '" + raw + "'. Allowed: CONTROL_PLANE_SANDBOX, "
+                        + "EPHEMERAL_CONTAINER, SELF_HOSTED_AGENT");
     }
 
     private static String normalizeJobType(String raw) {
@@ -890,6 +1023,9 @@ public class ExecutionManagerService {
             String mode,
             String targetUrl,
             Set<String> categories,
-            Map<String, Object> payload) {
+            Map<String, Object> payload,
+            String jobType,
+            String executionTarget,
+            int timeoutSeconds) {
     }
 }

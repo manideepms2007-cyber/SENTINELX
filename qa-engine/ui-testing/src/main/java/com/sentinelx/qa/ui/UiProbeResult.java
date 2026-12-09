@@ -3,7 +3,7 @@ package com.sentinelx.qa.ui;
 import java.util.List;
 
 /**
- * Outcome of a scoped UI and compatibility execution across Playwright or HTTP DOM fallback.
+ * Outcome of a scoped UI and compatibility execution across Playwright, Selenium, or HTTP HTML probe mode.
  */
 public record UiProbeResult(
         String url,

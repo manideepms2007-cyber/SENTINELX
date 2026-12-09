@@ -12,7 +12,7 @@ def test_engines_endpoint_marks_ai_engine_active() -> None:
     res = client.get("/api/v1/engines")
     assert res.status_code == 200
     engines = {item["id"]: item for item in res.json()["engines"]}
-    assert engines["ai-engine"]["status"] == "ACTIVE"
+    assert engines["ai-engine"]["status"] in {"ACTIVE", "DETERMINISTIC_ONLY"}
     assert "THREAT_INTELLIGENCE" in engines["ai-engine"]["capabilities"]
     assert "AI_CODE_FIX" in engines["ai-engine"]["capabilities"]
     assert "AI_CODE_OPTIMIZER" in engines["ai-engine"]["capabilities"]
@@ -50,6 +50,15 @@ def test_ai_threats_fix_optimize_and_chat_endpoints() -> None:
     )
     assert fix_res.status_code == 200
     assert "%s" in fix_res.json()["fixed_code"]
+    assert fix_res.json()["evaluated"] is True
+
+    empty_fix_res = client.post(
+        "/api/v1/ai/fix-code",
+        json={"code": "", "language": "python", "title": "Unmatched Finding"},
+    )
+    assert empty_fix_res.status_code == 200
+    assert empty_fix_res.json()["evaluated"] is False
+    assert empty_fix_res.json()["unified_diff"] == ""
 
     opt_res = client.post(
         "/api/v1/ai/optimize-code",
@@ -140,8 +149,15 @@ def test_ai_threats_fix_optimize_and_chat_endpoints() -> None:
         },
     )
     assert aspm_res.status_code == 200
-    assert aspm_res.json()["summary"]["cisa_kev_count"] == 1
-    assert aspm_res.json()["findings"][0]["in_cisa_kev"] is True
+    aspm_body = aspm_res.json()
+    if aspm_body["summary"]["intel_unavailable_count"] == 0:
+        assert aspm_body["summary"]["cisa_kev_count"] == 1
+        assert aspm_body["findings"][0]["in_cisa_kev"] is True
+        assert aspm_body["findings"][0]["epss_score"] is not None
+    else:
+        assert aspm_body["summary"]["intel_errors"]
+        assert aspm_body["findings"][0]["epss_score"] is None
+        assert aspm_body["findings"][0]["in_cisa_kev"] is None
 
     prov_res = client.get("/api/v1/ai/providers")
     assert prov_res.status_code == 200

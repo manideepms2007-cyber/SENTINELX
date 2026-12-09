@@ -3,6 +3,7 @@ package com.sentinelx.orchestration;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sentinelx.orchestration.QaProbeExecutor.ProbeBatchOutcome;
@@ -79,8 +80,8 @@ class QaProbeExecutorUnitTest {
             assertEquals(100, outcome.accessibilityScore());
             assertTrue(outcome.defects().isEmpty());
             Path expectedPng = tempShots.resolve("ASM-UNIT001").resolve("ASM-UNIT001-ui.png");
-            assertNotNull(outcome.checks().getFirst().screenshotFileName());
-            assertTrue(Files.exists(expectedPng));
+            assertNull(outcome.checks().getFirst().screenshotFileName());
+            assertFalse(Files.exists(expectedPng));
 
             ProbeBatchOutcome whiteBoxOnly = executor.executeProbes(
                     "ASM-WB001",
@@ -92,6 +93,7 @@ class QaProbeExecutorUnitTest {
                     false,
                     null);
             assertEquals(1, whiteBoxOnly.skippedCount());
+            assertNull(whiteBoxOnly.accessibilityScore());
             assertFalse(whiteBoxOnly.checks().isEmpty());
         } finally {
             server.stop(0);

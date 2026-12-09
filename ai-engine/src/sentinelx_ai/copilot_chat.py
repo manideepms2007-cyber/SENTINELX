@@ -78,7 +78,7 @@ def answer_copilot_chat(
     runs = assessments or []
     execs = executions or []
     log_lines = logs or []
-    _ = history or []
+    turns = history or []
 
     lower_q = message.lower()
     target_item, item_kind = _select_target_finding(message, vulns, qa_bugs, selected_finding_id)
@@ -294,26 +294,57 @@ def answer_copilot_chat(
                 "**optimize code complexity**, or ask about OWASP Web/API/SAST findings."
             )
 
+    history_excerpt = " | ".join(
+        f"{t.get('role', 'user')}: {str(t.get('content', ''))[:120]}"
+        for t in turns[-4:]
+        if isinstance(t, dict) and t.get("content")
+    )
+    prompt_parts = [f"Project {project_key}."]
+    if history_excerpt:
+        prompt_parts.append(f"Recent history: {history_excerpt}.")
+    prompt_parts.append(f"User question: {message[:400]}.")
+    prompt_parts.append(f"Deterministic workspace analysis: {reply[:700]}.")
+    prompt_parts.append("Provide concise, evidence-grounded remediation guidance:")
+
     llm_result = _optional_llm_enrichment(
-        f"Project {project_key}. User question: {message[:400]}. "
-        f"Grounded summary: {reply[:700]}. Concise 2-sentence verification tip only:",
+        " ".join(prompt_parts),
         preferred_provider=preferred_provider,
         free_only=free_only,
     )
-    mode = "BUILTIN_AI_ENGINE"
+    llm_evaluated = bool(llm_result.text)
     if llm_result.text:
-        mode = f"HYBRID_LLM:{llm_result.provider_id.upper()}"
+        mode = f"LIVE_LLM:{llm_result.provider_id.upper()}"
         reply = (
             f"{reply}\n\n"
-            f"**AI Agent Tip ({llm_result.provider_id}"
+            f"**AI Agent Synthesis ({llm_result.provider_id}"
             f"{' · ' + llm_result.model if llm_result.model else ''}"
             f" · {llm_result.cost_tier}):** {llm_result.text}"
+        )
+    elif llm_result.attempted_providers:
+        mode = "STATIC_ANALYZER_LLM_FAILED"
+        failed_summary = "; ".join(
+            f"{pid}: {err}" for pid, err in llm_result.attempted_errors.items()
+        )
+        reply = (
+            f"{reply}\n\n"
+            f"**Live LLM Status:** Unable to evaluate with external LLM provider(s) "
+            f"({failed_summary or 'request failed'}). Showing deterministic local analysis only."
+        )
+    else:
+        mode = "STATIC_ANALYZER_NO_LLM"
+        reply = (
+            f"{reply}\n\n"
+            "**Live LLM Status:** No live LLM provider configured for the selected policy. "
+            "Showing deterministic workspace analysis only."
         )
 
     return {
         "project_key": project_key,
         "intent": intent,
         "mode": mode,
+        "llm_evaluated": llm_evaluated,
+        "provider_status": llm_result.provider_status,
+        "provider_errors": dict(llm_result.attempted_errors),
         "reply": reply,
         "referenced_ids": list(dict.fromkeys(referenced_ids)),
         "code_fix": code_fix_res,
@@ -332,5 +363,5 @@ def answer_copilot_chat(
             "Fix the vulnerability at the exact error line",
             "Optimize my code for speed and complexity",
         ],
-        "safety_notice": "AI-GENERATED GUIDANCE · VERIFY CODE CHANGES BEFORE DEPLOYING",
+        "safety_notice": "STATIC & AI ANALYSIS · VERIFY CODE CHANGES BEFORE DEPLOYING",
     }

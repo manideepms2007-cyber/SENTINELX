@@ -9,7 +9,6 @@ import {
   type VulnerabilityStatus,
   type VulnerabilitySummary,
 } from '../../api/client';
-import { PREVIEW_SAMPLE_FINDINGS, type SampleFindingItem } from '../../data/platformCatalog';
 import { CodeViewer, EmptyState, Panel, StatusBadge } from '../ui/Primitives';
 
 interface FindingsViewProps {
@@ -39,13 +38,10 @@ export function FindingsView({
   onTriggerRetestWorkflow,
   onOpenAiCopilot,
 }: FindingsViewProps) {
-  const [showSamplePreview, setShowSamplePreview] = useState(false);
   const [tabOverride, setTabOverride] = useState<'bugs' | 'vulns' | null>(null);
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [selectedBugId, setSelectedBugId] = useState<number | null>(null);
   const [selectedVulnId, setSelectedVulnId] = useState<number | null>(null);
-  const [sampleItems, setSampleItems] = useState<SampleFindingItem[]>(PREVIEW_SAMPLE_FINDINGS);
-  const [selectedSampleId, setSelectedSampleId] = useState(PREVIEW_SAMPLE_FINDINGS[0].id);
   const [inlineAiFix, setInlineAiFix] = useState<AiFixCodeResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -84,22 +80,6 @@ export function FindingsView({
     filteredBugs.find((b) => b.id === selectedBugId) ?? filteredBugs[0] ?? null;
   const activeVuln =
     filteredVulns.find((v) => v.id === selectedVulnId) ?? filteredVulns[0] ?? null;
-
-  const visibleSamples = (showSamplePreview ? sampleItems : []).filter((item) => {
-    if (severityFilter !== 'ALL' && item.severity !== severityFilter) return false;
-    if (globalSearch.trim()) {
-      const q = globalSearch.trim().toLowerCase();
-      return (
-        item.title.toLowerCase().includes(q) ||
-        item.id.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-
-  const activeSample =
-    visibleSamples.find((f) => f.id === selectedSampleId) ?? visibleSamples[0] ?? null;
 
   async function handleBugStatusUpdate(bug: BugReportSummary, nextStatus: BugStatus) {
     if (!projectKey) return;
@@ -185,12 +165,7 @@ export function FindingsView({
   }
 
   function exportBugsJson() {
-    const payload =
-      showSamplePreview && filteredBugs.length === 0 && filteredVulns.length === 0
-        ? visibleSamples
-        : activeTab === 'vulns'
-          ? filteredVulns
-          : filteredBugs;
+    const payload = activeTab === 'vulns' ? filteredVulns : filteredBugs;
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -198,11 +173,6 @@ export function FindingsView({
     link.download = `sentinelx-${projectKey || 'workspace'}-${activeTab}.json`;
     link.click();
     URL.revokeObjectURL(url);
-  }
-
-  function markSampleStatus(status: SampleFindingItem['status']) {
-    if (!activeSample) return;
-    setSampleItems((prev) => prev.map((f) => (f.id === activeSample.id ? { ...f, status } : f)));
   }
 
   return (
@@ -224,11 +194,10 @@ export function FindingsView({
               type="button"
               onClick={() => {
                 setTabOverride('bugs');
-                setShowSamplePreview(false);
                 setInlineAiFix(null);
               }}
               className={`rounded px-2.5 py-1 font-medium ${
-                activeTab === 'bugs' && !showSamplePreview
+                activeTab === 'bugs'
                   ? 'bg-[#1B232D] text-[#A3E635]'
                   : 'text-[#8B98A5] hover:text-[#E6EDF3]'
               }`}
@@ -239,11 +208,10 @@ export function FindingsView({
               type="button"
               onClick={() => {
                 setTabOverride('vulns');
-                setShowSamplePreview(false);
                 setInlineAiFix(null);
               }}
               className={`rounded px-2.5 py-1 font-medium ${
-                activeTab === 'vulns' && !showSamplePreview
+                activeTab === 'vulns'
                   ? 'bg-[#1B232D] text-[#A3E635]'
                   : 'text-[#8B98A5] hover:text-[#E6EDF3]'
               }`}
@@ -251,18 +219,7 @@ export function FindingsView({
               Security Vulnerabilities ({filteredVulns.length})
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setShowSamplePreview((prev) => !prev)}
-            className={`rounded border px-3 py-1.5 text-xs font-medium ${
-              showSamplePreview
-                ? 'border-[#A3E635] bg-[#A3E635]/10 text-[#A3E635]'
-                : 'border-[#2B3746] bg-[#151B22] text-[#CBD5E1]'
-            }`}
-          >
-            {showSamplePreview ? 'Hide Sample Findings UI' : 'Preview Sample Findings UI'}
-          </button>
-          {(filteredBugs.length > 0 || filteredVulns.length > 0 || visibleSamples.length > 0) && (
+          {(filteredBugs.length > 0 || filteredVulns.length > 0) && (
             <button
               type="button"
               onClick={exportBugsJson}
@@ -274,7 +231,7 @@ export function FindingsView({
         </div>
       </div>
 
-      {!showSamplePreview && activeTab === 'bugs' && (
+      {activeTab === 'bugs' && (
         <div className="space-y-4">
           {bugs.length === 0 ? (
             <EmptyState
@@ -443,7 +400,7 @@ export function FindingsView({
         </div>
       )}
 
-      {!showSamplePreview && activeTab === 'vulns' && (
+      {activeTab === 'vulns' && (
         <div className="space-y-4">
           {vulnerabilities.length === 0 ? (
             <EmptyState
@@ -709,91 +666,6 @@ export function FindingsView({
                 </Panel>
               )}
             </div>
-          )}
-        </div>
-      )}
-
-      {showSamplePreview && (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <Panel
-            title={`Reference Sample Findings (${visibleSamples.length})`}
-            subtitle="Demo Reference Fixtures · Not live scanner telemetry"
-            className="lg:col-span-5"
-          >
-            <div className="space-y-2">
-              {visibleSamples.map((finding) => (
-                <button
-                  key={finding.id}
-                  type="button"
-                  onClick={() => setSelectedSampleId(finding.id)}
-                  className={`w-full rounded border p-3 text-left text-xs ${
-                    activeSample?.id === finding.id
-                      ? 'border-[#A3E635]/60 bg-[#1B232D]'
-                      : 'border-[#1F2833] bg-[#10151B] hover:border-[#2B3746]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-[10px] text-[#A3E635]">{finding.id}</span>
-                    <div className="flex gap-1">
-                      <StatusBadge
-                        label={finding.severity}
-                        tone={finding.severity === 'CRITICAL' ? 'red' : 'amber'}
-                      />
-                      <StatusBadge label={finding.status} tone="neutral" />
-                    </div>
-                  </div>
-                  <p className="mt-1.5 font-medium text-[#F8FAFC]">{finding.title}</p>
-                </button>
-              ))}
-            </div>
-          </Panel>
-
-          {activeSample && (
-            <Panel
-              title={activeSample.title}
-              subtitle={`${activeSample.id} · CVSS ${activeSample.cvssScore} · ${activeSample.category}`}
-              className="lg:col-span-7"
-              actions={
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => markSampleStatus('FIXED')}
-                    className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
-                  >
-                    <CheckCircle2 className="h-3 w-3" /> Mark Fixed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onTriggerRetestWorkflow}
-                    className="inline-flex items-center gap-1 rounded bg-[#A3E635] px-2.5 py-1 text-[11px] font-semibold text-[#0A0D10]"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Retest Fix
-                  </button>
-                </div>
-              }
-            >
-              <div className="space-y-4 text-xs">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <CodeViewer title="Sanitized Request" code={activeSample.sanitizedRequest} />
-                  <CodeViewer title="Sanitized Response" code={activeSample.targetResponse} />
-                </div>
-                <div className="rounded border border-violet-500/30 bg-violet-950/20 p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5 font-semibold text-violet-200">
-                      <Bot className="h-3.5 w-3.5 text-violet-400" />
-                      AI Remediation Assistant
-                    </span>
-                    <StatusBadge label="AI-GENERATED · VERIFY BEFORE APPLY" tone="violet" />
-                  </div>
-                  <p className="mt-1.5 text-[#CBD5E1]">{activeSample.remediationFix}</p>
-                  <CodeViewer
-                    title="Defensive Patch Pattern"
-                    code={activeSample.remediationSnippet}
-                    className="mt-2"
-                  />
-                </div>
-              </div>
-            </Panel>
           )}
         </div>
       )}

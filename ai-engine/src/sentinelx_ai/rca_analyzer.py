@@ -392,7 +392,7 @@ def analyze_root_causes(
     total_refs = sum(len(h.evidence_refs) for h in hypotheses)
     non_empty_refs = sum(1 for h in hypotheses for r in h.evidence_refs if r.ref_id and r.snippet)
     faithfulness = (
-        round(non_empty_refs / total_refs, 2) if total_refs > 0 else 1.0
+        round(non_empty_refs / total_refs, 2) if total_refs > 0 else None
     )
 
     if not hypotheses:

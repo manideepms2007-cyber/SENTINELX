@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import ast
+import json
+import os
 import re
+import urllib.error
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlparse
@@ -14,30 +19,12 @@ from sentinelx_security.scanners.models import (
     iter_repository_files,
 )
 
-# Deterministic offline-safe threat exploitability registry:
-# CVE -> (epss_probability_0_to_1, in_cisa_kev)
-_CVE_EXPLOIT_INTEL: dict[str, tuple[float, bool]] = {
-    "CVE-2021-44228": (0.976, True),
-    "CVE-2020-14343": (0.892, False),
-    "CVE-2021-23337": (0.784, False),
-    "CVE-2021-44906": (0.742, False),
-    "CVE-2024-6345": (0.695, False),
-    "CVE-2024-34069": (0.625, False),
-    "CVE-2022-23529": (0.580, False),
-    "CVE-2024-24762": (0.440, False),
-    "CVE-2023-45803": (0.415, False),
-    "CVE-2024-23334": (0.520, False),
-    "CVE-2024-26130": (0.360, False),
-    "CVE-2023-30861": (0.390, False),
-    "CVE-2024-28219": (0.310, False),
-    "CVE-2024-27351": (0.285, False),
-    "CVE-2024-47874": (0.340, False),
-    "CVE-2023-26136": (0.460, False),
-    "CVE-2023-45857": (0.430, False),
-    "CVE-2024-37890": (0.375, False),
-    "CVE-2020-7660": (0.670, False),
-    "CVE-2022-25883": (0.310, False),
-}
+_CVE_PATTERN = re.compile(r"^CVE-\d{4}-\d{4,}$", re.IGNORECASE)
+_FIRST_EPSS_URL = "https://api.first.org/data/v1/epss"
+_CISA_KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
+_EPSS_CACHE: dict[str, float | None] = {}
+_KEV_SET_CACHE: set[str] | None = None
+_KEV_ERROR_CACHE: str | None = None
 
 _PACKAGE_ALIASES: dict[str, tuple[str, ...]] = {
     "pyyaml": ("yaml",),
@@ -194,25 +181,99 @@ def _extract_pkg_name(finding: NormalizedFinding) -> str:
     return ""
 
 
-def _estimate_epss_and_kev(finding: NormalizedFinding) -> tuple[float, bool]:
-    rule_upper = (finding.rule_id or "").upper()
-    if rule_upper in _CVE_EXPLOIT_INTEL:
-        return _CVE_EXPLOIT_INTEL[rule_upper]
+def _fetch_live_epss(
+    cves: list[str], *, timeout_s: float = 2.5
+) -> tuple[dict[str, float | None], str | None]:
+    """Queries live FIRST.org EPSS probabilities for genuine CVE identifiers."""
+    clean_cves = sorted({c.upper() for c in cves if _CVE_PATTERN.match(c or "")})
+    if not clean_cves:
+        return {}, None
+    if os.getenv("SENTINELX_ENABLE_LIVE_INTEL", "true").strip().lower() == "false":
+        return {}, "Live threat intel disabled (SENTINELX_ENABLE_LIVE_INTEL=false)"
 
-    cwe = (finding.cwe_id or "").upper()
-    scan_type = finding.scan_type.upper()
-    if scan_type in {"API_SECURITY", "DAST", "OWASP_ZAP", "AI_LLM_SECURITY"}:
-        if any(tag in rule_upper for tag in ("BFLA", "JWT", "ALG-NONE", "PROMPT", "TOOL-MISUSE")):
-            return 0.72, False
-        if "BOLA" in rule_upper or "XSS" in rule_upper or "DOTENV" in rule_upper:
-            return 0.58, False
-        return 0.34, False
+    scores: dict[str, float | None] = {}
+    missing = [cve for cve in clean_cves if cve not in _EPSS_CACHE]
+    for cve in clean_cves:
+        if cve in _EPSS_CACHE:
+            scores[cve] = _EPSS_CACHE[cve]
+    if not missing:
+        return scores, None
 
-    if any(code in cwe for code in ("CWE-95", "CWE-89", "CWE-78", "CWE-502", "CWE-798")):
-        return 0.65, False
-    if "CWE-79" in cwe or "CWE-285" in cwe or "CWE-639" in cwe:
-        return 0.48, False
-    return 0.18, False
+    try:
+        query = urllib.parse.urlencode({"cve": ",".join(missing[:30])})
+        req = urllib.request.Request(  # noqa: S310
+            f"{_FIRST_EPSS_URL}?{query}",
+            headers={"Accept": "application/json", "User-Agent": "SentinelX-ASPM/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+            doc = json.loads(resp.read(256 * 1024).decode("utf-8", errors="replace"))
+        for row in doc.get("data") or []:
+            cve_id = str(row.get("cve") or "").upper()
+            raw_epss = row.get("epss")
+            if cve_id and raw_epss is not None:
+                val = round(float(raw_epss), 4)
+                _EPSS_CACHE[cve_id] = val
+                scores[cve_id] = val
+        for cve in missing:
+            if cve not in scores:
+                _EPSS_CACHE[cve] = None
+                scores[cve] = None
+        return scores, None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
+        return scores, f"FIRST.org EPSS unavailable: {exc}"
+
+
+def _fetch_live_cisa_kev(*, timeout_s: float = 2.5) -> tuple[set[str] | None, str | None]:
+    """Fetches CISA Known Exploited Vulnerabilities CVE catalog without static fabrication."""
+    global _KEV_SET_CACHE, _KEV_ERROR_CACHE
+    if os.getenv("SENTINELX_ENABLE_LIVE_INTEL", "true").strip().lower() == "false":
+        return None, "Live CISA KEV disabled (SENTINELX_ENABLE_LIVE_INTEL=false)"
+    if _KEV_SET_CACHE is not None:
+        return _KEV_SET_CACHE, None
+    if _KEV_ERROR_CACHE is not None:
+        return None, _KEV_ERROR_CACHE
+
+    try:
+        req = urllib.request.Request(  # noqa: S310
+            _CISA_KEV_URL,
+            headers={"Accept": "application/json", "User-Agent": "SentinelX-ASPM/1.0"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:  # noqa: S310
+            doc = json.loads(resp.read(8 * 1024 * 1024).decode("utf-8", errors="replace"))
+        vulns = doc.get("vulnerabilities") or []
+        kev_set = {
+            str(item.get("cveID") or "").upper()
+            for item in vulns
+            if isinstance(item, dict) and item.get("cveID")
+        }
+        _KEV_SET_CACHE = kev_set
+        return kev_set, None
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
+        return None, f"CISA KEV unavailable: {exc}"
+
+
+def _resolve_real_epss_and_kev(
+    finding: NormalizedFinding,
+    *,
+    epss_map: dict[str, float | None],
+    epss_error: str | None,
+    kev_set: set[str] | None,
+    kev_error: str | None,
+) -> tuple[float | None, bool | None, str]:
+    rule_upper = (finding.rule_id or "").strip().upper()
+    if not _CVE_PATTERN.match(rule_upper):
+        return None, False, "NOT_APPLICABLE_NON_CVE"
+
+    epss_val = epss_map.get(rule_upper)
+    kev_val = (rule_upper in kev_set) if kev_set is not None else None
+    if epss_val is not None and kev_val is not None:
+        return epss_val, kev_val, "FIRST_EPSS_AND_CISA_KEV_LIVE"
+    if epss_val is not None:
+        return epss_val, kev_val, "FIRST_EPSS_LIVE"
+    if kev_val is not None:
+        return None, kev_val, "CISA_KEV_LIVE"
+    err = epss_error or kev_error or "CVE not present in live FIRST/CISA feeds"
+    return None, None, f"UNAVAILABLE_LIVE_INTEL ({err[:100]})"
 
 
 def _determine_reachability(
@@ -255,15 +316,16 @@ def _compute_aspm_score_and_tier(
     *,
     finding: NormalizedFinding,
     reachability: str,
-    epss: float,
-    in_kev: bool,
+    epss: float | None,
+    in_kev: bool | None,
     internet_facing: bool,
     linked_endpoints: list[str],
 ) -> tuple[float, str]:
     base_cvss = float(finding.cvss_score or 5.0)
     score = base_cvss * 7.5
-    score += epss * 22.0
-    if in_kev:
+    if epss is not None:
+        score += epss * 22.0
+    if in_kev is True:
         score += 20.0
     if internet_facing:
         score += 6.0
@@ -278,7 +340,7 @@ def _compute_aspm_score_and_tier(
         score -= 28.0
 
     clamped = round(max(1.0, min(100.0, score)), 1)
-    if (in_kev and reachability != "UNREACHABLE_UNUSED") or clamped >= 85.0:
+    if (in_kev is True and reachability != "UNREACHABLE_UNUSED") or clamped >= 85.0:
         return clamped, "TIER_1_EMERGENCY"
     if clamped >= 65.0:
         return clamped, "TIER_2_HIGH"
@@ -306,6 +368,15 @@ def correlate_and_enrich_results(
         if ext.endpoint_url:
             runtime_endpoints.append(ext.endpoint_url)
 
+    cve_ids = [
+        f.rule_id
+        for res in results
+        for f in res.findings
+        if _CVE_PATTERN.match((f.rule_id or "").strip())
+    ]
+    epss_map, epss_error = _fetch_live_epss(cve_ids)
+    kev_set, kev_error = _fetch_live_cisa_kev() if cve_ids else (None, None)
+
     enriched_results: list[ScannerExecutionResult] = []
     tier_counts = {
         "TIER_1_EMERGENCY": 0,
@@ -314,6 +385,8 @@ def correlate_and_enrich_results(
         "TIER_4_BACKLOG": 0,
     }
     kev_count = 0
+    live_epss_count = 0
+    intel_unavailable_count = 0
     reachable_sca = 0
     unreachable_sca = 0
     code_to_runtime_links: list[dict[str, object]] = []
@@ -322,7 +395,13 @@ def correlate_and_enrich_results(
         updated_findings: list[NormalizedFinding] = []
         for f in res.findings:
             reachability = _determine_reachability(f, repo_ctx)
-            epss, in_kev = _estimate_epss_and_kev(f)
+            epss, in_kev, intel_source = _resolve_real_epss_and_kev(
+                f,
+                epss_map=epss_map,
+                epss_error=epss_error,
+                kev_set=kev_set,
+                kev_error=kev_error,
+            )
             linked: list[str] = []
             if repo_ctx and f.file_path and f.file_path in repo_ctx.file_routes:
                 routes = repo_ctx.file_routes[f.file_path]
@@ -352,8 +431,12 @@ def correlate_and_enrich_results(
             )
 
             tier_counts[tier] += 1
-            if in_kev:
+            if in_kev is True:
                 kev_count += 1
+            if epss is not None:
+                live_epss_count += 1
+            elif _CVE_PATTERN.match((f.rule_id or "").strip()):
+                intel_unavailable_count += 1
             if f.scan_type.upper() == "SCA":
                 if reachability in {"REACHABLE_IN_ENTRYPATH", "IMPORTED_IN_REPO"}:
                     reachable_sca += 1
@@ -363,11 +446,12 @@ def correlate_and_enrich_results(
             enriched = replace(
                 f,
                 reachability_status=reachability,
-                epss_score=round(epss, 3),
+                epss_score=round(epss, 4) if epss is not None else None,
                 in_cisa_kev=in_kev,
                 aspm_risk_score=aspm_score,
                 aspm_priority_tier=tier,
                 correlated_endpoints=sorted(set(linked)),
+                intel_source=intel_source,
             )
             updated_findings.append(enriched)
 
@@ -393,9 +477,13 @@ def correlate_and_enrich_results(
         ).finalized()
         enriched_results.append(enriched_res)
 
+    intel_errors = [err for err in (epss_error, kev_error) if err]
     summary = {
         "tier_breakdown": tier_counts,
         "cisa_kev_count": kev_count,
+        "live_epss_enriched_count": live_epss_count,
+        "intel_unavailable_count": intel_unavailable_count,
+        "intel_errors": intel_errors,
         "reachable_sca_count": reachable_sca,
         "unreachable_sca_deprioritized_count": unreachable_sca,
         "code_to_runtime_links_count": len(code_to_runtime_links),

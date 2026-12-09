@@ -77,9 +77,39 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
               data: {
                 default_whitebox: { user: '10001:10001', network_mode: 'none' },
                 default_blackbox: { user: '10001:10001', network_mode: 'sentinelx-lab-net' },
+                docker_daemon_available: true,
+                qa_runner_image_present: true,
+                effective_sandbox_ready: true,
                 dockerfiles: ['infrastructure/docker/security-worker.Dockerfile'],
                 enforcement: ['NON_ROOT_UID_10001', 'CAP_DROP_ALL', 'WHITEBOX_NETWORK_NONE'],
               },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+
+      if (url.endsWith('/api/v1/system/modules')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              data: [
+                {
+                  id: 'control-plane',
+                  name: 'Spring Boot Control Plane',
+                  domain: 'CORE',
+                  status: 'ACTIVE',
+                  supportTier: 'CORE',
+                },
+                {
+                  id: 'execution-sandbox',
+                  name: 'Ephemeral Worker Sandbox',
+                  domain: 'ISOLATION',
+                  status: 'ACTIVE',
+                  supportTier: 'ISOLATION',
+                },
+              ],
             }),
             { status: 200 },
           ),
@@ -889,8 +919,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     expect((await screen.findAllByText(/Dangerous dynamic code execution via eval\(\)/i)).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'AI Fix Error' }));
     expect(await screen.findByText(/Fixed eval\(\) via ast\.literal_eval\(\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Preview Sample Findings UI/i }));
-    expect((await screen.findAllByText(/AI-GENERATED · VERIFY BEFORE APPLY/i)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Preview Sample Findings UI/i })).not.toBeInTheDocument();
   });
 
   it('verifies AI Security Copilot, Attack Playground, Test Library, and Settings', async () => {
@@ -913,6 +942,7 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Run AI Threat Analysis' }));
     expect(await screen.findByText('48/100')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Optimize Code' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load Example Snippet' }));
     fireEvent.click(screen.getByRole('button', { name: 'Optimize Code with AI' }));
     expect(await screen.findByText(/Replaced loop string concatenation cleanly/i)).toBeInTheDocument();
 
@@ -987,10 +1017,12 @@ describe('SentinelX Enterprise Security & QA Platform', () => {
     fireEvent.change(screen.getByLabelText(/Username/i), { target: { value: 'secadmin' } });
     fireEvent.change(screen.getByLabelText(/Password/i), { target: { value: 'S3ntinelX!Pass2026' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In to Control Plane' }));
-    expect(await screen.findByText(/SANDBOX ISOLATION & AGENTS ACTIVE/i)).toBeInTheDocument();
+    expect(await screen.findByText(/2\/2 MODULES ACTIVE/i)).toBeInTheDocument();
+    expect(screen.queryByText(/SANDBOX ISOLATION & AGENTS ACTIVE/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Targets' }));
     expect(await screen.findByText(/Hardened Container Isolation Policy/i)).toBeInTheDocument();
+    expect(await screen.findByText(/DOCKER SANDBOX READY/i)).toBeInTheDocument();
 
     // Register a self-hosted runner agent
     fireEvent.change(screen.getByLabelText('Runner Display Name'), {

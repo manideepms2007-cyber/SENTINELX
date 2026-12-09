@@ -331,7 +331,7 @@ public class QaProbeExecutor {
             int skippedCount,
             long totalDurationMs,
             long p95LatencyMs,
-            int accessibilityScore,
+            Integer accessibilityScore,
             List<ExecutedCheck> checks,
             List<DetectedDefect> defects,
             List<CollectedArtifact> artifacts,
@@ -343,7 +343,7 @@ public class QaProbeExecutor {
                 int skippedCount,
                 long totalDurationMs,
                 long p95LatencyMs,
-                int accessibilityScore,
+                Integer accessibilityScore,
                 List<ExecutedCheck> checks,
                 List<DetectedDefect> defects) {
             this(passedCount, failedCount, skippedCount, totalDurationMs, p95LatencyMs,

@@ -409,40 +409,27 @@ def generate_code_fix(
             fixed_code = "\n".join(new_lines)
             summary = f"Fixed {len(changes)} issue(s) cleanly in {detected_lang} source."
             explanation = " ".join(c.reason for c in changes)
+            evaluated = True
         else:
-            orig_t, fix_t, reason = _default_remediation_template(
-                rule_id or "", title or "Security Advisory", endpoint_url
-            )
             original_code = raw_code
-            fixed_code = (
-                f"{raw_code}\n\n{fix_t}"
-                if orig_t.startswith(("#", "//"))
-                else fix_t
+            fixed_code = raw_code
+            summary = (
+                f"Not evaluated: no deterministic AST patch rule matched {detected_lang} snippet."
             )
-            changes.append(
-                ChangedLineDetail(
-                    line_number=line_number or 1,
-                    original_line=lines[0] if lines else orig_t,
-                    fixed_line=fix_t,
-                    reason=reason,
-                )
+            explanation = (
+                "No deterministic pattern matched the supplied code and no live LLM key "
+                "was applied for free-form code generation."
             )
-            summary = f"Generated hardening patch for {title or rule_id or 'finding'}."
-            explanation = reason
+            evaluated = False
     else:
-        original_code, fixed_code, reason = _default_remediation_template(
-            rule_id or "", title or "Security Advisory", endpoint_url
+        original_code = ""
+        fixed_code = ""
+        summary = "Not evaluated: no source code snippet was provided to patch."
+        explanation = (
+            "Provide the vulnerable source code snippet or configure a live AI provider to "
+            "generate contextual patches rather than placeholder templates."
         )
-        changes.append(
-            ChangedLineDetail(
-                line_number=line_number or 1,
-                original_line=original_code,
-                fixed_line=fixed_code,
-                reason=reason,
-            )
-        )
-        summary = f"Remediation patch for {title or rule_id or endpoint_url or 'advisory'}."
-        explanation = reason
+        evaluated = False
 
     label = file_path or (endpoint_url or f"snippet.{detected_lang}")
     diff_lines = list(
@@ -456,7 +443,8 @@ def generate_code_fix(
     )
 
     return {
-        "engine": "BUILTIN_AI_CODE_FIXER",
+        "engine": "DETERMINISTIC_AST_CODE_FIXER",
+        "evaluated": evaluated,
         "language": detected_lang,
         "file_path": file_path,
         "error_line_number": changes[0].line_number if changes else (line_number or 1),
@@ -466,12 +454,22 @@ def generate_code_fix(
         "explanation": explanation,
         "original_code": original_code,
         "fixed_code": fixed_code,
-        "unified_diff": "\n".join(diff_lines) if diff_lines else fixed_code,
+        "unified_diff": "\n".join(diff_lines),
         "changed_lines": [c.to_dict() for c in changes],
-        "verification_steps": [
-            "Review the unified diff and verify types, imports, and error handling.",
-            "Run unit and integration tests covering the updated line or endpoint.",
-            "Click Retest in Assessment Center to confirm the finding no longer reproduces.",
-        ],
-        "safety_notice": "AI-GENERATED · VERIFY & RUN RETEST BEFORE APPLYING TO PRODUCTION",
+        "verification_steps": (
+            [
+                "Review the unified diff and verify types, imports, and error handling.",
+                "Run unit and integration tests covering the updated line or endpoint.",
+                "Click Retest in Assessment Center to confirm the finding no longer reproduces.",
+            ]
+            if evaluated
+            else [
+                "Supply the relevant source code lines from your repository for AST patching.",
+            ]
+        ),
+        "safety_notice": (
+            "DETERMINISTIC AST FIX · VERIFY & RUN RETEST BEFORE APPLYING TO PRODUCTION"
+            if evaluated
+            else "NOT EVALUATED · NO SYNTHETIC PLACEHOLDER PATCH GENERATED"
+        ),
     }

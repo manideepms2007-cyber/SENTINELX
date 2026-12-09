@@ -141,7 +141,7 @@ public final class QaDtos {
             int skippedCount,
             long totalDurationMs,
             long p95LatencyMs,
-            int accessibilityScore,
+            Integer accessibilityScore,
             List<TestExecutionSummary> executions,
             List<BugReportSummary> bugs,
             List<QaEvidenceArtifactSummary> artifacts,
@@ -154,7 +154,7 @@ public final class QaDtos {
                 int skippedCount,
                 long totalDurationMs,
                 long p95LatencyMs,
-                int accessibilityScore,
+                Integer accessibilityScore,
                 List<TestExecutionSummary> executions,
                 List<BugReportSummary> bugs) {
             this(assessment, passedCount, failedCount, skippedCount, totalDurationMs,

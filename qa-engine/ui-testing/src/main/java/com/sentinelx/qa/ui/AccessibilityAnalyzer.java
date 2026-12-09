@@ -40,6 +40,16 @@ public final class AccessibilityAnalyzer {
         return analyze(html, pageTitleOverride, List.of());
     }
 
+    public static AccessibilityAuditResult analyzeIfLoaded(
+            String html,
+            String pageTitleOverride,
+            List<String> extraCompatibilityFindings) {
+        if (html == null || html.isBlank()) {
+            return null;
+        }
+        return analyze(html, pageTitleOverride, extraCompatibilityFindings);
+    }
+
     public static AccessibilityAuditResult analyze(
             String html,
             String pageTitleOverride,

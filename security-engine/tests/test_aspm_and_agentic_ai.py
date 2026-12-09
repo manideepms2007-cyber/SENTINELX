@@ -25,7 +25,14 @@ class _AiTestServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 
-def test_aspm_reachability_epss_kev_and_code_to_runtime_correlation(tmp_path: Path) -> None:
+def test_aspm_reachability_epss_kev_and_code_to_runtime_correlation(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("SENTINELX_ENABLE_LIVE_INTEL", "false")
+    import sentinelx_security.scanners.aspm_correlator as aspm_mod
+
+    monkeypatch.setattr(aspm_mod, "_EPSS_CACHE", {}, raising=False)
+    monkeypatch.setattr(aspm_mod, "_KEV_SET_CACHE", None, raising=False)
     (tmp_path / "src").mkdir(parents=True)
     (tmp_path / "src" / "routes.py").write_text(
         "\n".join(
@@ -72,6 +79,7 @@ def test_aspm_reachability_epss_kev_and_code_to_runtime_correlation(tmp_path: Pa
             http_method="GET",
         ).with_fingerprint()
     ]
+    # 1. With live intel disabled, EPSS/KEV fields stay honestly unavailable (no synthetic floats)
     enriched, summary = correlate_and_enrich_results(
         whitebox,
         repo_dir=tmp_path,
@@ -86,12 +94,38 @@ def test_aspm_reachability_epss_kev_and_code_to_runtime_correlation(tmp_path: Pa
     }
     assert by_rule["CVE-2020-14343"].reachability_status == "REACHABLE_IN_ENTRYPATH"
     assert by_rule["CVE-2024-28219"].reachability_status == "UNREACHABLE_UNUSED"
-    assert by_rule["CVE-2021-44228"].in_cisa_kev is True
-    assert by_rule["CVE-2021-44228"].aspm_priority_tier == "TIER_1_EMERGENCY"
+    assert by_rule["CVE-2021-44228"].epss_score is None
+    assert by_rule["CVE-2021-44228"].in_cisa_kev is None
+    assert "UNAVAILABLE_LIVE_INTEL" in (by_rule["CVE-2021-44228"].intel_source or "")
     assert by_rule["CVE-2020-14343"].aspm_risk_score > by_rule["CVE-2024-28219"].aspm_risk_score
     assert summary["code_to_runtime_links_count"] >= 1
     assert summary["unreachable_sca_deprioritized_count"] >= 1
-    assert summary["cisa_kev_count"] >= 1
+    assert summary["intel_unavailable_count"] >= 1
+
+    # 2. With live EPSS/CISA feeds returning real values, Log4j resolves TIER_1_EMERGENCY & CISA KEV
+    monkeypatch.setenv("SENTINELX_ENABLE_LIVE_INTEL", "true")
+    monkeypatch.setattr(
+        aspm_mod,
+        "_fetch_live_epss",
+        lambda cves, timeout_s=2.5: ({"CVE-2021-44228": 0.976}, None),
+    )
+    monkeypatch.setattr(
+        aspm_mod,
+        "_fetch_live_cisa_kev",
+        lambda timeout_s=2.5: ({"CVE-2021-44228"}, None),
+    )
+    enriched_live, live_summary = correlate_and_enrich_results(
+        whitebox,
+        repo_dir=tmp_path,
+        dast_findings=live_dast,
+        internet_facing=True,
+    )
+    live_by_rule = {f.rule_id: f for res in enriched_live for f in res.findings}
+    assert live_by_rule["CVE-2021-44228"].in_cisa_kev is True
+    assert live_by_rule["CVE-2021-44228"].epss_score == 0.976
+    assert live_by_rule["CVE-2021-44228"].intel_source == "FIRST_EPSS_AND_CISA_KEV_LIVE"
+    assert live_by_rule["CVE-2021-44228"].aspm_priority_tier == "TIER_1_EMERGENCY"
+    assert live_summary["cisa_kev_count"] >= 1
 
 
 def test_agentic_ai_llm_security_scanner_detects_asi01_llm07_and_asi02() -> None:

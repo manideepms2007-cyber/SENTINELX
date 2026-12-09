@@ -48,9 +48,9 @@ class RootCauseAnalysisReport(BaseModel):
     """Validated multi-signal Root-Cause Analysis response grounded in workspace telemetry."""
 
     project_key: str
-    engine: str = "BUILTIN_AI_RCA_ENGINE"
+    engine: str = "DETERMINISTIC_SIGNAL_CORRELATOR"
     primary_category: HypothesisCategory | Literal["CLEAN"] = "CLEAN"
-    faithfulness_score: float = Field(..., ge=0.0, le=1.0)
+    faithfulness_score: float | None = Field(default=None, ge=0.0, le=1.0)
     observed_facts_count: int = Field(..., ge=0)
     inferred_count: int = Field(..., ge=0)
     hypotheses_count: int = Field(..., ge=0)

@@ -4,6 +4,7 @@ import com.sentinelx.authentication.RoleType;
 import com.sentinelx.common.ApiResponse;
 import com.sentinelx.common.UpstreamServiceException;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.beans.factory.ObjectProvider;
@@ -65,6 +66,35 @@ public class PlatformStatusController {
 
     @GetMapping("/modules")
     public ApiResponse<List<ModuleDescriptor>> getRegisteredModules() {
+        SecurityEngineClient client = securityEngineClientProvider != null
+                ? securityEngineClientProvider.getIfAvailable()
+                : null;
+        Map<String, SecurityEngineClient.WorkerEngineDescriptor> workerById = new LinkedHashMap<>();
+        String workerError = null;
+        if (client != null) {
+            try {
+                SecurityEngineClient.WorkerEnginesResponse workerRes = client.getWorkerEngines();
+                if (workerRes != null && workerRes.engines() != null) {
+                    for (SecurityEngineClient.WorkerEngineDescriptor eng : workerRes.engines()) {
+                        if (eng.id() != null) {
+                            workerById.put(eng.id(), eng);
+                        }
+                    }
+                }
+            } catch (UpstreamServiceException ex) {
+                workerError = ex.getMessage();
+            }
+        }
+
+        SecurityEngineClient.WorkerEngineDescriptor secEngine = workerById.get("vulnerability-scanner");
+        SecurityEngineClient.WorkerEngineDescriptor apiEngine = workerById.get("api-security");
+        SecurityEngineClient.WorkerEngineDescriptor aiEngine = workerById.get("ai-engine");
+        SecurityEngineClient.WorkerEngineDescriptor forensicsEngine = workerById.get("forensics-engine");
+
+        String workerUnavailableReason = client == null
+                ? "Python worker client not wired"
+                : (workerError != null ? "Worker unreachable: " + workerError : "Engine status not reported by worker");
+
         return ApiResponse.ok(List.of(
                 new ModuleDescriptor(
                         "control-plane", "Spring Boot Control Plane", "Backend", "Java 21", "ACTIVE", "GA"),
@@ -72,24 +102,38 @@ public class PlatformStatusController {
                         "qa-engine",
                         "QA Automation Framework",
                         "Quality",
-                        "Java 21 / Playwright Tracing, Selenium WebDriver & OpenAPI Contract",
+                        "Java 21 / Playwright, Selenium WebDriver & OpenAPI Contract",
                         "ACTIVE",
                         "GA"),
                 new ModuleDescriptor(
-                        "security-engine", "Vulnerability, SAST/SCA & DAST Engine",
+                        "security-engine",
+                        "Vulnerability, SAST/SCA & DAST Engine",
                         "Cybersecurity",
-                        "Python 3.12 / FastAPI (Container Sandbox, Target Auto-Discovery, OWASP ZAP, Semgrep, Trivy, Gitleaks)",
-                        "ACTIVE", "GA"),
+                        secEngine != null && secEngine.capabilities() != null
+                                ? "Python 3.12 / " + String.join(", ", secEngine.capabilities())
+                                : workerUnavailableReason,
+                        secEngine != null ? secEngine.status() : (apiEngine != null ? apiEngine.status() : "UNAVAILABLE"),
+                        secEngine != null && secEngine.supportTier() != null ? secEngine.supportTier() : "UNAVAILABLE"),
                 new ModuleDescriptor(
                         "ai-engine",
                         "AI Threat Intelligence, Copilot, Auto-Fix & Optimizer Engine",
                         "AI/ML",
-                        "Python 3.12 (Threat Correlation, Chatbot, AST Code Fix, Complexity Optimizer)",
-                        "ACTIVE",
-                        "GA"),
+                        aiEngine != null && aiEngine.capabilities() != null
+                                ? "Python 3.12 / " + String.join(", ", aiEngine.capabilities())
+                                : workerUnavailableReason,
+                        aiEngine != null ? aiEngine.status() : "UNAVAILABLE",
+                        aiEngine != null && aiEngine.supportTier() != null ? aiEngine.supportTier() : "UNAVAILABLE"),
                 new ModuleDescriptor(
-                        "forensics-engine", "Digital Forensics & Custody", "Forensics", "Python 3.12",
-                        "INITIALIZED", "PREVIEW")));
+                        "forensics-engine",
+                        "Digital Forensics & Custody",
+                        "Forensics",
+                        forensicsEngine != null && forensicsEngine.capabilities() != null
+                                ? "Python 3.12 / " + String.join(", ", forensicsEngine.capabilities())
+                                : workerUnavailableReason,
+                        forensicsEngine != null ? forensicsEngine.status() : "UNAVAILABLE",
+                        forensicsEngine != null && forensicsEngine.supportTier() != null
+                                ? forensicsEngine.supportTier()
+                                : "UNAVAILABLE")));
     }
 
     @GetMapping("/roles")
@@ -105,41 +149,11 @@ public class PlatformStatusController {
         SecurityEngineClient client = securityEngineClientProvider != null
                 ? securityEngineClientProvider.getIfAvailable()
                 : null;
-        if (client != null) {
-            try {
-                return ApiResponse.ok(client.getSandboxPolicy());
-            } catch (UpstreamServiceException ignored) {
-                // Return baseline control-plane policy envelope when worker is starting up.
-            }
+        if (client == null) {
+            throw new UpstreamServiceException(
+                    "Python security engine client is unavailable to evaluate container sandbox status");
         }
-        return ApiResponse.ok(new SecurityEngineClient.SandboxPolicyResponse(
-                Map.of(
-                        "user", "10001:10001",
-                        "network_mode", "none",
-                        "read_only_root", true,
-                        "mount_docker_socket", false,
-                        "pids_limit", 128,
-                        "memory", "512m",
-                        "cpus", "1.0"),
-                Map.of(
-                        "user", "10001:10001",
-                        "network_mode", "sentinelx-lab-net",
-                        "read_only_root", true,
-                        "mount_docker_socket", false,
-                        "pids_limit", 128,
-                        "memory", "512m",
-                        "cpus", "1.0"),
-                List.of(
-                        "infrastructure/docker/security-worker.Dockerfile",
-                        "infrastructure/docker/backend.Dockerfile",
-                        "infrastructure/docker/frontend.Dockerfile"),
-                List.of(
-                        "NON_ROOT_UID_10001",
-                        "CAP_DROP_ALL",
-                        "NO_NEW_PRIVILEGES",
-                        "READ_ONLY_ROOT",
-                        "NO_DOCKER_SOCKET",
-                        "WHITEBOX_NETWORK_NONE")));
+        return ApiResponse.ok(client.getSandboxPolicy());
     }
 }
 

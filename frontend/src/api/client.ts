@@ -37,6 +37,7 @@ export interface AiThreatAnalyzeResponse {
   projectKey: string;
   targetUrl: string | null;
   engine: string;
+  evaluated?: boolean;
   riskScore: number;
   riskLevel: string;
   openVulnerabilitiesCount: number;
@@ -57,6 +58,7 @@ export interface ChangedLineBrief {
 
 export interface AiFixCodeResponse {
   engine: string;
+  evaluated?: boolean;
   language: string;
   filePath: string | null;
   errorLineNumber: number;
@@ -84,6 +86,7 @@ export interface OptimizationBrief {
 
 export interface AiOptimizeCodeResponse {
   engine: string;
+  evaluated?: boolean;
   language: string;
   optimizationsCount: number;
   estimatedComplexityBefore: string;
@@ -122,7 +125,7 @@ export interface AiRootCauseResponse {
   projectKey: string;
   engine: string;
   primaryCategory: string;
-  faithfulnessScore: number;
+  faithfulnessScore: number | null;
   observedFactsCount: number;
   inferredCount: number;
   hypothesesCount: number;
@@ -182,6 +185,9 @@ export interface AiChatResponse {
   projectKey: string;
   intent: string;
   mode: string;
+  llmEvaluated?: boolean;
+  providerStatus?: string;
+  providerErrors?: Record<string, string>;
   reply: string;
   referencedIds: string[];
   codeFix: AiFixCodeResponse | null;
@@ -516,8 +522,12 @@ export interface SandboxPolicySummary {
   default_blackbox: Record<string, unknown>;
   default_qa?: Record<string, unknown>;
   docker_daemon_available?: boolean;
+  qa_runner_image_present?: boolean;
+  security_worker_image_present?: boolean;
+  effective_sandbox_ready?: boolean;
   dockerfiles: string[];
   enforcement: string[];
+  configured_policy_controls?: string[];
 }
 
 export interface RunnerAgentSummary {
@@ -605,7 +615,7 @@ export interface QaAssessmentResultResponse {
   skippedCount: number;
   totalDurationMs: number;
   p95LatencyMs: number;
-  accessibilityScore: number;
+  accessibilityScore: number | null;
   executions: TestExecutionSummary[];
   bugs: BugReportSummary[];
   artifacts?: QaEvidenceArtifactSummary[];

@@ -33,7 +33,7 @@ ensureCollection("scanner_outputs", {
       scan_id: { bsonType: ["int", "long", "string"] },
       project_id: { bsonType: ["int", "long", "string"] },
       asset_id: { bsonType: ["int", "long", "string"] },
-      scanner: { enum: ["OWASP_ZAP", "API_SECURITY", "SEMGREP", "TRIVY", "GITLEAKS", "NMAP", "REST_ASSURED"] },
+      scanner: { enum: ["OWASP_ZAP", "API_SECURITY", "AI_LLM_SECURITY", "SEMGREP", "TRIVY", "GITLEAKS", "NMAP", "REST_ASSURED"] },
       schema_version: { bsonType: "string" },
       raw_payload: { bsonType: "object" },
       payload_sha256: { bsonType: "string", pattern: "^[a-fA-F0-9]{64}$" },
@@ -90,7 +90,7 @@ ensureCollection("scan_metadata", {
     required: ["scan_id", "scanner", "target_host", "profile", "exit_code", "duration_ms", "created_at"],
     properties: {
       scan_id: { bsonType: ["int", "long", "string"] },
-      scanner: { enum: ["OWASP_ZAP", "API_SECURITY", "SEMGREP", "TRIVY", "GITLEAKS", "NMAP", "REST_ASSURED"] },
+      scanner: { enum: ["OWASP_ZAP", "API_SECURITY", "AI_LLM_SECURITY", "SEMGREP", "TRIVY", "GITLEAKS", "NMAP", "REST_ASSURED"] },
       target_host: { bsonType: "string" },
       profile: { enum: ["SAFE", "STANDARD", "PASSIVE"] },
       exit_code: { bsonType: ["int", "long"] },

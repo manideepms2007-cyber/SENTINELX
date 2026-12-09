@@ -197,12 +197,12 @@ def _try_run_zap_daemon(
     profile: str,
     cfg: _ZapClientConfig,
     max_wait_s: float = 12.0,
-) -> ScannerExecutionResult | None:
+) -> tuple[ScannerExecutionResult | None, str | None]:
     started = time.perf_counter()
     try:
         version_doc = _zap_get_json(cfg, "/JSON/core/view/version/", {})
         if not version_doc.get("version"):
-            return None
+            return None, "OWASP ZAP daemon responded without version metadata"
         max_children = "30" if profile == "STANDARD" else "12"
         spider_doc = _zap_get_json(
             cfg, "/JSON/spider/action/scan/", {"url": target_url, "maxChildren": max_children}
@@ -228,8 +228,8 @@ def _try_run_zap_daemon(
         alerts = alerts_doc.get("alerts")
         if not isinstance(alerts, list):
             alerts = []
-    except Exception:
-        return None
+    except Exception as exc:
+        return None, f"OWASP ZAP daemon error: {redact_sensitive_text(str(exc), max_len=160)}"
 
     findings: list[NormalizedFinding] = []
     for alert in alerts:
@@ -270,18 +270,21 @@ def _try_run_zap_daemon(
         "findings_count": len(findings),
         "results": [f.to_dict() for f in findings],
     }
-    return ScannerExecutionResult(
-        scanner="OWASP_ZAP",
-        scan_type="VULNERABILITY",
-        mode="OWASP_ZAP_DAEMON",
-        exit_code=0,
-        duration_ms=duration_ms,
-        files_scanned=1,
-        findings=findings,
-        raw_payload=raw_payload,
-        fallback_used=False,
-        advisory_db_version=f"zap-daemon-{zap_version}",
-    ).finalized()
+    return (
+        ScannerExecutionResult(
+            scanner="OWASP_ZAP",
+            scan_type="VULNERABILITY",
+            mode="OWASP_ZAP_DAEMON",
+            exit_code=0,
+            duration_ms=duration_ms,
+            files_scanned=1,
+            findings=findings,
+            raw_payload=raw_payload,
+            fallback_used=False,
+            advisory_db_version=f"zap-daemon-{zap_version}",
+        ).finalized(),
+        None,
+    )
 
 
 def _check_security_headers(
@@ -784,11 +787,15 @@ def run_owasp_zap_scan(
     if normalized_profile != "PASSIVE" and prefer_zap:
         cfg = _resolve_zap_config(zap_base_url=zap_base_url, zap_api_key=zap_api_key)
         if cfg is not None:
-            zap_result = _try_run_zap_daemon(target_url, normalized_profile, cfg)
+            zap_result, zap_error = _try_run_zap_daemon(target_url, normalized_profile, cfg)
             if zap_result is not None:
                 return zap_result
             fallback_used = True
-            fallback_reason = "OWASP ZAP daemon unreachable; fell back to built-in HTTP/TLS DAST"
+            fallback_reason = (
+                f"{zap_error}; fell back to built-in HTTP/TLS DAST"
+                if zap_error
+                else "OWASP ZAP daemon unreachable; fell back to built-in HTTP/TLS DAST"
+            )
         else:
             fallback_used = True
             fallback_reason = "ZAP_BASE_URL not configured; using built-in HTTP/TLS DAST"
@@ -902,11 +909,18 @@ def run_owasp_zap_scan(
         )
 
     duration_ms = int((time.perf_counter() - started) * 1000)
+    target_unreachable = primary.status_code == 0 and not primary.redirect_blocked
+    scan_error = (
+        f"Target endpoint unreachable: {primary.error or 'connection failed'}"
+        if target_unreachable
+        else None
+    )
     raw_payload: dict[str, object] = {
         "mode": "BUILTIN_HTTP_DAST",
         "target_url": redact_url_credentials(target_url),
         "profile": normalized_profile,
         "http_status": primary.status_code,
+        "target_reachable": not target_unreachable,
         "urls_crawled": [redact_url_credentials(u) for u in crawled_urls],
         "tls": tls_meta,
         "findings_count": len(findings),
@@ -916,11 +930,12 @@ def run_owasp_zap_scan(
         scanner="OWASP_ZAP",
         scan_type="VULNERABILITY",
         mode="BUILTIN_HTTP_DAST",
-        exit_code=0,
+        exit_code=1 if target_unreachable else 0,
         duration_ms=duration_ms,
         files_scanned=len(crawled_urls),
         findings=findings,
         raw_payload=raw_payload,
+        error=scan_error,
         fallback_used=fallback_used,
         fallback_reason=fallback_reason,
         advisory_db_version=BUILTIN_DAST_VERSION,

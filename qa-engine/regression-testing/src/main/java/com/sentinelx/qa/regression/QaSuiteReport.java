@@ -12,7 +12,7 @@ public record QaSuiteReport(
         int failedCount,
         long totalDurationMs,
         long p95LatencyMs,
-        int accessibilityScore,
+        Integer accessibilityScore,
         List<QaExecutedCheck> checks,
         List<QaDefectFinding> defects,
         List<QaCollectedArtifact> artifacts,
@@ -25,7 +25,7 @@ public record QaSuiteReport(
             int failedCount,
             long totalDurationMs,
             long p95LatencyMs,
-            int accessibilityScore,
+            Integer accessibilityScore,
             List<QaExecutedCheck> checks,
             List<QaDefectFinding> defects) {
         this(assessmentKey, targetUrl, passedCount, failedCount, totalDurationMs,

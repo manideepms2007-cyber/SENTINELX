@@ -208,22 +208,29 @@ public final class RestAssuredApiRunner {
      */
     public ApiProbeResult discoverAndValidateOpenApi(String baseUrl) {
         scopeGuard.assertAuthorized(baseUrl);
+        long startNanos = System.nanoTime();
         URI base = URI.create(baseUrl.trim());
         URI rootOrigin = URI.create(base.getScheme() + "://" + base.getAuthority() + "/");
         List<String> candidates = List.of("/openapi.json", "/v3/api-docs", "/swagger.json");
         RestAssuredConfig config = buildRestAssuredConfig();
+        List<String> probeErrors = new ArrayList<>();
+        int lastObservedStatus = 0;
         for (String rel : candidates) {
             URI specUri = rootOrigin.resolve(rel);
             scopeGuard.assertAuthorized(specUri.toString());
             try {
                 Response specResp = executeWithDualStackFallback(config, specUri, "GET", null, null);
-                if (specResp.statusCode() != 200) {
+                int status = specResp.statusCode();
+                lastObservedStatus = status;
+                if (status != 200) {
+                    probeErrors.add(rel + " -> HTTP " + status);
                     continue;
                 }
                 String rawJson = specResp.asString();
                 JsonNode root = JSON_VALIDATOR.readTree(rawJson);
                 JsonNode paths = root.path("paths");
                 if (!paths.isObject()) {
+                    probeErrors.add(rel + " -> missing paths object");
                     continue;
                 }
                 List<String> failures = new ArrayList<>();
@@ -242,46 +249,53 @@ public final class RestAssuredApiRunner {
                         failures.add(pathKey + " -> HTTP " + opResult.statusCode());
                     }
                 }
-                boolean passed = failures.isEmpty();
-                String failure = passed ? null : "OpenAPI contract probe failures: " + String.join("; ", failures);
+                long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+                boolean passed = failures.isEmpty() && tested > 0;
+                String failure = !failures.isEmpty()
+                        ? "OpenAPI contract probe failures: " + String.join("; ", failures)
+                        : (tested == 0 ? "OpenAPI specification declared zero testable GET operations" : null);
                 return new ApiProbeResult(
                         specUri.toString(),
                         "GET",
                         200,
-                        1L,
+                        durationMs,
                         rawJson.length(),
                         "application/json",
                         passed,
                         failure,
                         Map.of());
-            } catch (Exception ignored) {
-                // Probe next OpenAPI discovery path cleanly.
+            } catch (Exception ex) {
+                probeErrors.add(rel + " -> " + ScopedHttpAddressResolver.describeThrowable(ex));
             }
         }
+        long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
         return new ApiProbeResult(
                 rootOrigin.toString(),
                 "GET",
-                0,
-                1L,
+                lastObservedStatus,
+                durationMs,
                 0,
                 null,
-                true,
-                "No OpenAPI specification exposed on /openapi.json or /v3/api-docs",
+                false,
+                "No OpenAPI specification found or target unreachable: " + String.join("; ", probeErrors),
                 Map.of());
     }
 
     /**
-     * Discovers (or uses explicit) OpenAPI 3.x / Swagger 2.0 specification, validates schemas, and runs safe mutations.
+     * Discovers (or uses explicit) OpenAPI 3.x / Swagger 2.0 specification,
+     * validates schemas, and runs safe mutations.
      */
     public ApiContractMutationReport validateOpenApiContractAndMutations(
             String baseUrl,
             String explicitSpecUrlOrJson,
             boolean runMutations) {
         scopeGuard.assertAuthorized(baseUrl);
+        long startNanos = System.nanoTime();
         URI rootOrigin = URI.create(baseUrl.trim()).resolve("/");
         RestAssuredConfig config = buildRestAssuredConfig();
         String resolvedSpecUrl = null;
         String rawSpecJson = null;
+        List<String> discoveryErrors = new ArrayList<>();
 
         if (explicitSpecUrlOrJson != null && !explicitSpecUrlOrJson.isBlank()) {
             String trimmed = explicitSpecUrlOrJson.trim();
@@ -296,14 +310,16 @@ public final class RestAssuredApiRunner {
                     if (resp.statusCode() >= 200 && resp.statusCode() < 300) {
                         resolvedSpecUrl = explicitUri.toString();
                         rawSpecJson = new String(resp.asByteArray(), StandardCharsets.UTF_8);
+                    } else {
+                        discoveryErrors.add(explicitUri + " -> HTTP " + resp.statusCode());
                     }
-                } catch (Exception ignored) {
-                    // Fall through to standard discovery paths.
+                } catch (Exception ex) {
+                    discoveryErrors.add(explicitUri + " -> " + ScopedHttpAddressResolver.describeThrowable(ex));
                 }
             }
         }
 
-        if (rawSpecJson == null) {
+        if (rawSpecJson == null && (explicitSpecUrlOrJson == null || explicitSpecUrlOrJson.isBlank())) {
             for (String candidatePath : List.of("/openapi.json", "/v3/api-docs", "/swagger.json")) {
                 URI specUri = rootOrigin.resolve(candidatePath);
                 scopeGuard.assertAuthorized(specUri.toString());
@@ -316,14 +332,21 @@ public final class RestAssuredApiRunner {
                             rawSpecJson = body;
                             break;
                         }
+                        discoveryErrors.add(candidatePath + " -> non-OpenAPI 2xx payload");
+                    } else {
+                        discoveryErrors.add(candidatePath + " -> HTTP " + resp.statusCode());
                     }
-                } catch (Exception ignored) {
-                    // Probe next standard OpenAPI discovery path.
+                } catch (Exception ex) {
+                    discoveryErrors.add(candidatePath + " -> " + ScopedHttpAddressResolver.describeThrowable(ex));
                 }
             }
         }
 
         if (rawSpecJson == null || rawSpecJson.isBlank()) {
+            long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
+            String detail = discoveryErrors.isEmpty()
+                    ? "No OpenAPI specification exposed on /openapi.json, /v3/api-docs, or /swagger.json"
+                    : "OpenAPI specification unavailable: " + String.join("; ", discoveryErrors);
             return new ApiContractMutationReport(
                     rootOrigin.toString(),
                     "NONE",
@@ -334,12 +357,12 @@ public final class RestAssuredApiRunner {
                     0,
                     0,
                     0,
-                    1L,
-                    true,
+                    durationMs,
+                    false,
                     List.of(),
                     List.of(),
                     List.of(),
-                    "No OpenAPI specification exposed on /openapi.json, /v3/api-docs, or /swagger.json");
+                    detail);
         }
 
         ApiMutationEngine mutationEngine = new ApiMutationEngine(scopeGuard, timeoutMs);
@@ -530,10 +553,15 @@ public final class RestAssuredApiRunner {
         }
 
         long durationMs = Math.max(1L, (System.nanoTime() - startNanos) / 1_000_000L);
-        boolean passed = unhandled5xx == 0 && traceDisclosures == 0;
-        String summary = passed
-                ? "Executed " + executed + " boundary/negative API resilience probe(s) cleanly"
-                : String.join("; ", findings);
+        boolean passed = executed > 0 && unhandled5xx == 0 && traceDisclosures == 0;
+        String summary;
+        if (executed == 0) {
+            summary = "Boundary/negative probes failed to execute: target unreachable or request errors";
+        } else if (passed) {
+            summary = "Executed " + executed + " boundary/negative API resilience probe(s) cleanly";
+        } else {
+            summary = String.join("; ", findings);
+        }
         return new ApiNegativeProbeReport(
                 targetBase.toString(),
                 executed,

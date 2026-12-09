@@ -77,23 +77,32 @@ export function MonitorView({
       if (!active) return;
       if (qaRes.status === 'fulfilled') {
         setQaResult(qaRes.value);
+      } else if (qaRes.reason instanceof ApiClientError && qaRes.reason.status !== 404) {
+        onError(`[${qaRes.reason.errorCode}] ${qaRes.reason.message}`);
       }
       if (secRes.status === 'fulfilled') {
         setSecResult(secRes.value);
+      } else if (secRes.reason instanceof ApiClientError && secRes.reason.status !== 404) {
+        onError(`[${secRes.reason.errorCode}] ${secRes.reason.message}`);
       }
       if (artRes.status === 'fulfilled') {
         setArtifacts(artRes.value);
       } else {
         setArtifacts([]);
+        if (artRes.reason instanceof ApiClientError && artRes.reason.status !== 404) {
+          onError(`[${artRes.reason.errorCode}] ${artRes.reason.message}`);
+        }
       }
       if (jobRes.status === 'fulfilled') {
         setJobs(jobRes.value);
+      } else if (jobRes.reason instanceof ApiClientError && jobRes.reason.status !== 404) {
+        onError(`[${jobRes.reason.errorCode}] ${jobRes.reason.message}`);
       }
     });
     return () => {
       active = false;
     };
-  }, [activeRunCompletedAt, activeRunKey, activeRunStatus, projectKey, token]);
+  }, [activeRunCompletedAt, activeRunKey, activeRunStatus, onError, projectKey, token]);
 
   useEffect(() => {
     return () => {
@@ -393,7 +402,12 @@ export function MonitorView({
                   <p className="text-[10px] uppercase text-[#6E7B88]">Latency &amp; A11y Score</p>
                   <p className="mt-1 font-mono text-sm font-semibold text-[#E6EDF3]">
                     {activeQaResult
-                      ? `${activeQaResult.p95LatencyMs}ms p95 · ${activeQaResult.accessibilityScore}/100`
+                      ? `${activeQaResult.p95LatencyMs}ms p95 · ${
+                          activeQaResult.accessibilityScore !== null &&
+                          activeQaResult.accessibilityScore !== undefined
+                            ? `${activeQaResult.accessibilityScore}/100`
+                            : 'A11y Not evaluated'
+                        }`
                       : '—'}
                   </p>
                   <p className="mt-0.5 font-mono text-[10px] text-[#8B98A5]">
@@ -645,7 +659,11 @@ export function MonitorView({
                           {job.assignedAgentKey ? ` (${job.assignedAgentKey})` : ''}
                         </td>
                         <td className="py-2 pr-3 font-mono text-[10px] text-[#8B98A5]">
-                          {String(job.sandboxPolicy?.user ?? '10001:10001')} · {job.attemptCount}/{job.maxRetries} retries
+                          {job.sandboxPolicy?.user
+                            ? String(job.sandboxPolicy.user)
+                            : job.executionTarget === 'CONTROL_PLANE_SANDBOX'
+                              ? 'host-process'
+                              : 'policy-unset'} · {job.attemptCount}/{job.maxRetries} retries
                         </td>
                         <td className="py-2 pr-3">
                           <StatusBadge
@@ -825,7 +843,7 @@ export function MonitorView({
                             `[${l.createdAt}] ${l.outcome.padEnd(7)} ${l.action} resource=${l.resourceType}:${l.resourceId ?? '-'} corr=${l.correlationId ?? 'none'}`,
                         )
                         .join('\n')
-                    : `[INFO] Assessment ${activeRun.assessmentKey} state=${activeRun.status}.`
+                    : `No audit log entries recorded yet for ${activeRun.assessmentKey} (status=${activeRun.status}).`
                 }
               />
             </Panel>

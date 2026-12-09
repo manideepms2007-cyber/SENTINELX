@@ -10,6 +10,7 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Hashtable;
 import java.util.Locale;
 import java.util.Set;
@@ -66,9 +67,16 @@ public class OwnershipProofVerifier {
                     RunnerAgentEntity agent = runnerAgentRepository.findByAgentKey(key)
                             .orElseThrow(() -> new ScopeViolationException(
                                     "AGENT_TOKEN verification failed: runner agent not registered: " + key));
-                    if (agent.isRevoked()) {
+                    if (agent.isRevoked() || agent.isTokenExpired()) {
                         throw new ScopeViolationException(
-                                "AGENT_TOKEN verification failed: runner agent is revoked: " + key);
+                                "AGENT_TOKEN verification failed: runner agent credential is revoked or expired: "
+                                        + key);
+                    }
+                    if ("OFFLINE".equalsIgnoreCase(agent.getStatus())
+                            || agent.getLastHeartbeatAt() == null
+                            || agent.getLastHeartbeatAt().isBefore(Instant.now().minusSeconds(600))) {
+                        throw new ScopeViolationException(
+                                "AGENT_TOKEN verification failed: runner agent has no active heartbeat: " + key);
                     }
                     if (asset.getProject() != null
                             && asset.getProject().getOrganization() != null

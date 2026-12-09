@@ -272,12 +272,23 @@ def run_agentic_ai_security_scan(
                 ).with_fingerprint()
             )
 
+    any_reachable = False
+    if norm_profile != "PASSIVE":
+        any_reachable = len(findings) > 0 or any(
+            scoped_http_request(ep, guard, method="GET", timeout_s=3.0).status_code > 0
+            for ep in endpoints[:1]
+        )
+    else:
+        any_reachable = True
+
     duration_ms = int((time.perf_counter() - started) * 1000)
     safe_endpoints = [redact_url_credentials(ep) for ep in endpoints]
+    target_unreachable = norm_profile != "PASSIVE" and not any_reachable
     raw_payload: dict[str, object] = {
         "mode": "BUILTIN_AGENTIC_AI_SECURITY",
         "target_url": redact_url_credentials(target_url),
         "profile": norm_profile,
+        "target_reachable": not target_unreachable,
         "endpoints_probed": safe_endpoints,
         "probes_executed": probes_executed,
         "findings_count": len(findings),
@@ -287,11 +298,12 @@ def run_agentic_ai_security_scan(
         scanner="AI_LLM_SECURITY",
         scan_type="AI_LLM_SECURITY",
         mode="BUILTIN_AGENTIC_AI_SECURITY",
-        exit_code=0,
+        exit_code=1 if target_unreachable else 0,
         duration_ms=duration_ms,
         files_scanned=len(endpoints),
         findings=findings,
         raw_payload=raw_payload,
+        error="AI/LLM target endpoints unreachable" if target_unreachable else None,
         fallback_used=False,
         advisory_db_version="2026.12.06-owasp-asi-llm-v1",
     ).finalized()

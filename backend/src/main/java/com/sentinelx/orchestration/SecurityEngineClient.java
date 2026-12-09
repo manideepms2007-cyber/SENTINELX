@@ -170,6 +170,27 @@ public class SecurityEngineClient {
         return getWorker("/api/v1/sandbox/policy", SandboxPolicyResponse.class);
     }
 
+    public WorkerEnginesResponse getWorkerEngines() {
+        return getWorker("/api/v1/engines", WorkerEnginesResponse.class);
+    }
+
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> executeSandboxProbe(
+            boolean requireDocker,
+            String taskKind,
+            String targetUrl,
+            List<String> authorizedTargets,
+            int timeoutSeconds) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("task_kind", taskKind == null || taskKind.isBlank() ? "SANDBOX_SELF_CHECK" : taskKind);
+        body.put("target_url", targetUrl);
+        body.put("authorized_targets", authorizedTargets == null ? List.of() : authorizedTargets);
+        body.put("network_enabled", targetUrl != null && !targetUrl.isBlank());
+        body.put("timeout_s", Math.max(10, Math.min(timeoutSeconds, 180)));
+        body.put("require_docker", requireDocker);
+        return postWorker("/api/v1/sandbox/execute", body, Map.class, "Invalid sandbox probe request");
+    }
+
     private <T> T getWorker(String path, Class<T> responseType) {
         String endpoint = workerBaseUrl + path;
         HttpURLConnection conn = null;
@@ -276,7 +297,11 @@ public class SecurityEngineClient {
         try {
             var node = objectMapper.readTree(body);
             if (node.hasNonNull("detail")) {
-                return node.get("detail").asText();
+                var detailNode = node.get("detail");
+                String text = detailNode.isTextual() ? detailNode.asText() : detailNode.toString();
+                if (text != null && !text.isBlank()) {
+                    return text;
+                }
             }
         } catch (IOException ignored) {
             // Fall through to truncated plain response text.
@@ -399,10 +424,38 @@ public class SecurityEngineClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
+    public record WorkerEnginesResponse(
+            String worker,
+            String version,
+            List<WorkerEngineDescriptor> engines) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record WorkerEngineDescriptor(
+            String id,
+            String status,
+            @JsonProperty("support_tier") String supportTier,
+            List<String> capabilities,
+            Map<String, Object> details) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
     public record SandboxPolicyResponse(
             @JsonProperty("default_whitebox") Map<String, Object> defaultWhitebox,
             @JsonProperty("default_blackbox") Map<String, Object> defaultBlackbox,
+            @JsonProperty("docker_daemon_available") Boolean dockerDaemonAvailable,
+            @JsonProperty("qa_runner_image_present") Boolean qaRunnerImagePresent,
+            @JsonProperty("security_worker_image_present") Boolean securityWorkerImagePresent,
+            @JsonProperty("effective_sandbox_ready") Boolean effectiveSandboxReady,
             List<String> dockerfiles,
             List<String> enforcement) {
+
+        public SandboxPolicyResponse(
+                Map<String, Object> defaultWhitebox,
+                Map<String, Object> defaultBlackbox,
+                List<String> dockerfiles,
+                List<String> enforcement) {
+            this(defaultWhitebox, defaultBlackbox, null, null, null, null, dockerfiles, enforcement);
+        }
     }
 }

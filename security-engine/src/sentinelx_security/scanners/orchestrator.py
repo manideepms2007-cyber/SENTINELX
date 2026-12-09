@@ -61,8 +61,12 @@ def _filter_requested(
     if not requested_scanners:
         return None
     normalized = [s.strip().upper() for s in requested_scanners if s and s.strip()]
-    valid = [s for s in normalized if s in supported]
-    return list(dict.fromkeys(valid)) or list(supported)
+    if not normalized:
+        return None
+    invalid = [s for s in normalized if s not in supported]
+    if invalid:
+        raise ValueError(f"Unsupported scanner(s): {invalid}. Supported: {list(supported)}")
+    return list(dict.fromkeys(normalized))
 
 
 def select_whitebox_scanners(
